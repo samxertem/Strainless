@@ -5,13 +5,17 @@
 //!   documents/0/…             the Documents page (folders are only rows in the database)
 //!   journal/<YYYY-MM-DD>/…    the day's mood photo
 
-use std::io::ErrorKind;
+use std::borrow::Cow;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
+
+use crate::picked;
 
 /// The same directory tauri-plugin-sql resolves `sqlite:strainless.db` against,
 /// so the database and the files live side by side.
@@ -66,45 +70,69 @@ pub struct StoredFile {
 }
 
 /// Copies a file from disk (picked in a dialog or dropped) into an area.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_file(app: AppHandle, area: String, owner_id: i64, source_path: String) -> Result<StoredFile, String> {
-    let source = PathBuf::from(&source_path);
-    if source.is_dir() {
+    if Path::new(&source_path).is_dir() {
         return Err(format!("{source_path} is a folder; add the files inside it, or zip it first"));
     }
-    let original_name = source
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("source path has no file name")?
-        .to_string();
+    let original_name = picked::name_of(&app, &source_path)?;
 
     let dir = owner_dir(&app, &area, owner_id)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = unique_path(&dir, &original_name);
-    let size = std::fs::copy(&source, &dest).map_err(|e| format!("could not copy {original_name}: {e}"))?;
+    let size = picked::copy_in(&app, &source_path, &dest).map_err(|e| format!("could not copy {original_name}: {e}"))?;
 
     let stored_name = dest.file_name().unwrap().to_string_lossy().into_owned();
     Ok(StoredFile { stored_name, original_name, size })
+}
+
+fn body_bytes<'a>(request: &'a Request<'_>) -> Result<Cow<'a, [u8]>, String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes)),
+        // Android's webview can't hand over a raw request body, so there Tauri sends a number array.
+        InvokeBody::Json(value) => Vec::deserialize(value).map(Cow::Owned).map_err(|_| "expected raw bytes".into()),
+    }
+}
+
+fn header<'a>(request: &'a Request<'_>, key: &str) -> Result<&'a str, String> {
+    request.headers().get(key).and_then(|v| v.to_str().ok()).ok_or(format!("missing header {key}"))
+}
+
+/// Keeps a photo that was just taken in the cache folder, so it can be filed like any picked file.
+/// Copies from more than a day ago are no longer needed and go.
+#[tauri::command]
+pub fn stash_file(app: AppHandle, request: Request<'_>) -> Result<String, String> {
+    let name = bare_name(header(&request, "x-name")?)?;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("stash");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    remove_older_than(&dir, Duration::from_secs(24 * 60 * 60));
+    let dest = unique_path(&dir, name);
+    std::fs::write(&dest, body_bytes(&request)?).map_err(|e| format!("could not save {name}: {e}"))?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+fn remove_older_than(dir: &Path, age: Duration) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > age));
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Saves bytes sent from the frontend (e.g. a screenshot pasted into notes).
 /// The body is raw bytes, not JSON; area, owner and file name travel in headers.
 #[tauri::command]
 pub fn import_bytes(app: AppHandle, request: Request<'_>) -> Result<StoredFile, String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected raw bytes".into());
-    };
-    let header = |key: &str| {
-        request.headers().get(key).and_then(|v| v.to_str().ok()).ok_or(format!("missing header {key}"))
-    };
-    let area = header("x-area")?;
-    let owner_id: i64 = header("x-owner")?.parse().map_err(|_| "x-owner must be a number")?;
-    let name = bare_name(header("x-name")?)?.to_string();
+    let bytes = body_bytes(&request)?;
+    let area = header(&request, "x-area")?;
+    let owner_id: i64 = header(&request, "x-owner")?.parse().map_err(|_| "x-owner must be a number")?;
+    let name = bare_name(header(&request, "x-name")?)?.to_string();
 
     let dir = owner_dir(&app, area, owner_id)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = unique_path(&dir, &name);
-    std::fs::write(&dest, bytes).map_err(|e| format!("could not save {name}: {e}"))?;
+    std::fs::write(&dest, &bytes).map_err(|e| format!("could not save {name}: {e}"))?;
     let stored_name = dest.file_name().unwrap().to_string_lossy().into_owned();
     Ok(StoredFile { stored_name, original_name: name, size: bytes.len() as u64 })
 }
@@ -124,12 +152,32 @@ pub fn read_file(app: AppHandle, area: String, owner_id: i64, stored_name: Strin
     Ok(Response::new(bytes))
 }
 
-#[tauri::command]
+/// Bigger files are filed by their name alone; reading them whole would use too much memory on a phone.
+const MAX_LOOK_INSIDE: u64 = 80 * 1024 * 1024;
+
+/// The contents of a file the user just picked or dropped, to decide where it belongs.
+#[tauri::command(async)]
+pub fn read_picked(app: AppHandle, path: String) -> Result<Response, String> {
+    let mut bytes = Vec::new();
+    picked::open_read(&app, &path)?
+        .take(MAX_LOOK_INSIDE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_LOOK_INSIDE {
+        return Err("the file is too big to look inside".into());
+    }
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command(async)]
 pub fn open_file(app: AppHandle, area: String, owner_id: i64, stored_name: String) -> Result<(), String> {
     let path = stored_path(&app, &area, owner_id, &stored_name)?;
     if !path.exists() {
         return Err(format!("{stored_name} is missing from the data folder"));
     }
+    #[cfg(target_os = "android")]
+    return crate::phone::open(&app, &path);
+    #[cfg(not(target_os = "android"))]
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -183,11 +231,18 @@ fn is_junk(name: &str) -> bool {
 
 /// Lists the files under the given paths (files as they are, folders recursively),
 /// so the frontend can recreate the folder structure. Copies nothing.
-#[tauri::command]
-pub fn scan_paths(paths: Vec<String>) -> Result<Scan, String> {
+#[tauri::command(async)]
+pub fn scan_paths(app: AppHandle, paths: Vec<String>) -> Result<Scan, String> {
     let mut scan = Scan::default();
     for path in paths {
-        scan_into(Path::new(&path), &mut Vec::new(), &mut scan)?;
+        if picked::is_uri(&path) {
+            // Phones only offer single files, never folders.
+            let name = picked::name_of(&app, &path)?;
+            let size = picked::open_read(&app, &path)?.metadata().map_err(|e| e.to_string())?.len();
+            scan.files.push(ScannedFile { path, folders: Vec::new(), name, size });
+        } else {
+            scan_into(Path::new(&path), &mut Vec::new(), &mut scan)?;
+        }
     }
     Ok(scan)
 }
@@ -243,7 +298,7 @@ pub struct ExportEntry {
 
 /// Makes a name safe as one Windows/macOS path component: no separators or
 /// reserved characters, no trailing dots or spaces, no reserved device names.
-fn safe_component(name: &str) -> String {
+pub(crate) fn safe_component(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
@@ -272,6 +327,16 @@ pub async fn export_folder(app: AppHandle, dest: String, name: String, entries: 
     let shown = target.to_string_lossy().into_owned();
     app.opener().open_path(shown.clone(), None::<&str>).map_err(|e| e.to_string())?;
     Ok(shown)
+}
+
+/// The same export as one zip, for phones, where apps can't write folders. `dest` comes from a save dialog.
+#[tauri::command(async)]
+pub fn export_zip(app: AppHandle, dest: String, name: String, entries: Vec<ExportEntry>) -> Result<(), String> {
+    let folder = picked::TempPath::new(&app, "export")?;
+    let zip = picked::TempPath::new(&app, "export.zip")?;
+    export_entries(&data_dir(&app)?, folder.path(), &entries)?;
+    crate::backup::zip_folder(folder.path(), &safe_component(&name), zip.path())?;
+    picked::copy_out(&app, zip.path(), &dest)
 }
 
 fn export_entries(data: &Path, folder: &Path, entries: &[ExportEntry]) -> Result<(), String> {
@@ -308,14 +373,13 @@ fn journal_dir(app: &AppHandle, day: &str) -> Result<PathBuf, String> {
 }
 
 /// Copies a photo into the day's journal folder and returns its stored file name.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn import_journal_photo(app: AppHandle, day: String, source_path: String) -> Result<String, String> {
-    let source = PathBuf::from(&source_path);
-    let name = source.file_name().and_then(|n| n.to_str()).ok_or("source path has no file name")?;
+    let name = picked::name_of(&app, &source_path)?;
     let dir = journal_dir(&app, &day)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let dest = unique_path(&dir, name);
-    std::fs::copy(&source, &dest).map_err(|e| format!("could not copy {name}: {e}"))?;
+    let dest = unique_path(&dir, &name);
+    picked::copy_in(&app, &source_path, &dest).map_err(|e| format!("could not copy {name}: {e}"))?;
     Ok(dest.file_name().unwrap().to_string_lossy().into_owned())
 }
 
@@ -334,8 +398,14 @@ pub fn delete_journal_photo(app: AppHandle, day: String, stored_name: String) ->
 
 /// Writes an exported calendar to a path the user picked in a save dialog.
 /// Only `.ics` targets are accepted, so this can't be used to overwrite arbitrary files.
-#[tauri::command]
-pub fn write_calendar_file(path: String, contents: String) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn write_calendar_file(app: AppHandle, path: String, contents: String) -> Result<(), String> {
+    if picked::is_uri(&path) {
+        // Android only grants access to the one file the user just created in the dialog.
+        let temp = picked::TempPath::new(&app, "calendar.ics")?;
+        std::fs::write(temp.path(), contents).map_err(|e| e.to_string())?;
+        return picked::copy_out(&app, temp.path(), &path);
+    }
     let path = PathBuf::from(path);
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics")) {
         return Err("calendar exports must end in .ics".into());
@@ -404,7 +474,12 @@ mod tests {
         }
         std::fs::create_dir_all(course.join("Week 3")).unwrap();
 
-        let scan = scan_paths(vec![course.to_string_lossy().into_owned()]).unwrap();
+        let scan_one = |path: &Path| {
+            let mut scan = Scan::default();
+            scan_into(path, &mut Vec::new(), &mut scan).unwrap();
+            scan
+        };
+        let scan = scan_one(&course);
         let files: Vec<(String, Vec<String>, u64)> =
             scan.files.iter().map(|f| (f.name.clone(), f.folders.clone(), f.size)).collect();
         let top = "CE 477 - Signals".to_string();
@@ -416,7 +491,7 @@ mod tests {
         assert!(scan.folders.contains(&vec![top.clone(), "Week 3".into()]), "empty folders are kept");
         assert!(!scan.folders.iter().any(|f| f.contains(&".git".to_string())));
 
-        let single = scan_paths(vec![course.join("syllabus.docx").to_string_lossy().into_owned()]).unwrap();
+        let single = scan_one(&course.join("syllabus.docx"));
         assert_eq!(single.files[0].folders, Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -152,6 +152,13 @@ fn prune_auto_backups_in(dir: &Path, keep: usize) -> Result<usize, String> {
     Ok(removed)
 }
 
+/// Zips a folder's contents under a top folder called `name`.
+pub(crate) fn zip_folder(folder: &Path, name: &str, dest: &Path) -> Result<(), String> {
+    let mut zip = ZipWriter::new(BufWriter::new(File::create(dest).map_err(err)?));
+    add_dir(&mut zip, folder, name, SimpleFileOptions::default().compression_method(CompressionMethod::Deflated))?;
+    zip.finish().map_err(err)?.flush().map_err(err)
+}
+
 fn add_dir<W: Write + io::Seek>(
     zip: &mut ZipWriter<W>,
     dir: &Path,
@@ -349,6 +356,16 @@ mod tests {
         assert_eq!(read(&aside.join("strainless.db-wal")), "wal");
         assert_eq!(read(&aside.join("attachments/3/new.png")), "png");
         assert!(!data.join("restore-staging").exists());
+    }
+
+    #[test]
+    fn zip_folder_keeps_the_structure() {
+        let data = temp_dir("zipfolder");
+        write(&data.join("in/Week 1/intro.pdf"), "pdf");
+        let zip_path = data.join("out.zip");
+        zip_folder(&data.join("in"), "CE 477", &zip_path).unwrap();
+        let mut archive = ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(archive.by_name("CE 477/Week 1/intro.pdf").unwrap().size(), 3);
     }
 
     #[test]

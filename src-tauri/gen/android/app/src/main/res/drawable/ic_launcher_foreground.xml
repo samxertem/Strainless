@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon without its background, inside the part no launcher crops. Drawn from app-icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:scaleX="0.0728" android:scaleY="0.0728" android:translateX="16.73" android:translateY="20.9">
+    <path android:pathData="M232,560C352,440 452,440 512,520S672,600 792,480"
+      android:strokeColor="#F7F6F3" android:strokeWidth="72" android:strokeLineCap="round" />
+    <path android:pathData="M456,330a56,56 0,1 1,112 0a56,56 0,1 1,-112 0" android:fillColor="#F7F6F3" />
+  </group>
+</vector>

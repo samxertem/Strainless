@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Add file</string>
+    <string name="widget_name">Next up</string>
+    <string name="widget_description">Your next class and the next three deadlines</string>
+    <string name="widget_next_class">Next class</string>
+    <string name="widget_due">Due next</string>
+    <string name="widget_open">Open Strainless to fill this in</string>
+    <string name="widget_sample_class">EE 301 · M205</string>
+    <string name="widget_sample_time">Tomorrow 09:00–10:50</string>
+    <string name="widget_sample_due_1">Lab report</string>
+    <string name="widget_sample_due_2">Homework 4</string>
+    <string name="widget_sample_due_3">Project draft</string>
+    <string name="widget_sample_day_1">Today</string>
+    <string name="widget_sample_day_2">Tomorrow</string>
+    <string name="widget_sample_day_3">Fri</string>
+</resources>

@@ -1,5 +1,7 @@
 mod backup;
 mod files;
+mod phone;
+mod picked;
 
 use tauri_plugin_sql::{Migration, MigrationKind};
 
@@ -25,6 +27,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
 /// Highest schema version this build understands; backups from newer builds are refused.
 pub(crate) const LATEST_SCHEMA: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
+/// Ends the app completely, so the next start upgrades a restored database. Closing it the
+/// normal way on Android keeps the process, and upgrades only run once per process.
+#[tauri::command]
+fn end_process() {
+    std::process::exit(0);
+}
+
 #[tauri::command]
 fn latest_schema_version() -> i64 {
     LATEST_SCHEMA
@@ -43,21 +52,36 @@ pub fn run() {
                 .add_migrations(DB_URL, migrations)
                 .build(),
         )
+        // Rust side only: opens files picked on a phone. The frontend has no fs permissions.
+        .plugin(tauri_plugin_fs::init())
+        .plugin(phone::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             latest_schema_version,
+            end_process,
+            phone::exact_alarms,
+            phone::set_bars,
+            phone::ask_exact_alarms,
+            phone::take_shared,
+            phone::pick_backup_folder,
+            phone::save_backup,
+            phone::update_widget,
+            phone::nearby,
             files::import_file,
             files::import_bytes,
+            files::stash_file,
             files::file_path,
             files::read_file,
+            files::read_picked,
             files::open_file,
             files::delete_file,
             files::delete_owner_files,
             files::open_data_folder,
             files::scan_paths,
             files::export_folder,
+            files::export_zip,
             files::write_calendar_file,
             files::import_journal_photo,
             files::journal_photo_path,

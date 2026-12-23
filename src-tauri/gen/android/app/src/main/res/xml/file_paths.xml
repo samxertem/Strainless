@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only copies made for "Open in another app", and the place where the camera app puts a photo. Never the app's data folder. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <cache-path name="opened" path="opened/" />
+  <external-files-path name="camera" path="Pictures/" />
+</paths>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Dosya ekle</string>
+    <string name="widget_name">Sırada</string>
+    <string name="widget_description">Sıradaki dersin ve en yakın üç teslim</string>
+    <string name="widget_next_class">Sıradaki ders</string>
+    <string name="widget_due">Yaklaşanlar</string>
+    <string name="widget_open">Doldurmak için Strainless’ı aç</string>
+    <string name="widget_sample_class">EE 301 · M205</string>
+    <string name="widget_sample_time">Yarın 09:00–10:50</string>
+    <string name="widget_sample_due_1">Laboratuvar raporu</string>
+    <string name="widget_sample_due_2">Ödev 4</string>
+    <string name="widget_sample_due_3">Proje taslağı</string>
+    <string name="widget_sample_day_1">Bugün</string>
+    <string name="widget_sample_day_2">Yarın</string>
+    <string name="widget_sample_day_3">Cum</string>
+</resources>

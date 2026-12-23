@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon for reminders; Android only uses its shape. Named in src/lib/reminders.ts. Drawn from app-icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+  <group android:scaleX="0.0316" android:scaleY="0.0316" android:translateX="-4.2" android:translateY="-2.4">
+    <path android:pathData="M232,560C352,440 452,440 512,520S672,600 792,480"
+      android:strokeColor="#FFFFFF" android:strokeWidth="72" android:strokeLineCap="round" />
+    <path android:pathData="M456,330a56,56 0,1 1,112 0a56,56 0,1 1,-112 0" android:fillColor="#FFFFFF" />
+  </group>
+</vector>

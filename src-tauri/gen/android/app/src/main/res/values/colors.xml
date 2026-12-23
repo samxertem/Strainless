@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas">#FFF7F6F3</color>
+    <!-- The widget; same as in src/styles.css. -->
+    <color name="ink">#FF23262B</color>
+    <color name="muted">#FF6E727A</color>
+    <color name="accent">#FF4D7D6C</color>
+</resources>

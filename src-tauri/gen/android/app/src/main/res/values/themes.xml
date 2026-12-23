@@ -1,0 +1,6 @@
+<resources>
+    <!-- Same colour as canvas in src/styles.css, so the bars around the page match it. -->
+    <style name="Theme.strainless" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+    </style>
+</resources>
