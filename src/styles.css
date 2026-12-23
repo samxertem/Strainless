@@ -185,6 +185,28 @@ nav,
   transition: opacity 0.15s;
 }
 .notes-preview pre:hover .code-copy { opacity: 1; }
+
+/* Touch screens have no hover, so buttons that appear on hover are always there, with room for a finger. */
+@media (hover: none) {
+  .group-hover\:opacity-100,
+  .notes-preview .code-copy { opacity: 1; }
+}
+@media (pointer: coarse) {
+  button.p-1, label.p-1 { padding: 8px; }
+  button.p-1\.5 { padding: 10px; }
+}
+/* Phones draw an empty date or time field as a blank box. React keeps the value attribute up to date. */
+@media (hover: none) {
+  input[type='date'][value='']::before { content: 'Pick a date'; color: var(--muted); }
+  input[type='time'][value='']::before { content: 'Time'; color: var(--muted); }
+  html[lang='tr'] input[type='date'][value='']::before { content: 'Tarih seç'; }
+  html[lang='tr'] input[type='time'][value='']::before { content: 'Saat'; }
+}
+/* iOS zooms the whole page into any field with smaller text. */
+@supports (-webkit-touch-callout: none) {
+  input, textarea, select { font-size: 16px !important; }
+}
+
 .notes-preview img { max-width: 100%; border-radius: 8px; }
 
 /* Rendered markdown. Tailwind's preflight strips all default element styles. */
@@ -208,3 +230,16 @@ nav,
 .notes-preview table { border-collapse: collapse; }
 .notes-preview th, .notes-preview td { border: 1px solid var(--line); padding: 0.3em 0.6em; }
 .notes-preview input[type="checkbox"] { margin-right: 0.4em; vertical-align: middle; }
+
+/* The Ask button: barely there until the pointer or the keyboard reaches it, then it glows. */
+.ask-ball {
+  opacity: 0.4;
+  filter: saturate(0.5);
+}
+.ask-ball:hover,
+.ask-ball:focus-visible {
+  opacity: 1;
+  filter: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), 0 0 22px color-mix(in srgb, var(--accent) 55%, transparent);
+}
