@@ -6,6 +6,8 @@ export interface Notice {
   text: string;
   /** Still working (copying files): stays until replaced, shown with a spinner. */
   busy: boolean;
+  /** Buttons after the text ("Undo"). Pressing one closes the notice. */
+  actions: { label: string; run: () => void }[];
 }
 
 let current: Notice | null = null;
@@ -18,11 +20,11 @@ const set = (notice: Notice | null) => {
   listeners.forEach((fn) => fn());
 };
 
-export function showNotice(text: string, { busy = false } = {}): void {
+export function showNotice(text: string, { busy = false, actions = [] }: Partial<Pick<Notice, 'busy' | 'actions'>> = {}): void {
   window.clearTimeout(timer);
-  const notice = { id: nextId++, text, busy };
+  const notice = { id: nextId++, text, busy, actions };
   set(notice);
-  if (!busy) timer = window.setTimeout(() => current?.id === notice.id && set(null), 6000);
+  if (!busy) timer = window.setTimeout(() => current?.id === notice.id && set(null), actions.length ? 12_000 : 6000);
 }
 
 export const dismissNotice = () => set(null);

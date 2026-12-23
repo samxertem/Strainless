@@ -1,5 +1,5 @@
 import type {
-  ClassOccurrence, Course, CourseFile, CourseHit, CourseNote, CourseSession, CourseTaskFile, CourseTopic, TopicStatus,
+  AcademicEvent, ClassOccurrence, Course, CourseFile, CourseHit, CourseNote, CourseSession, CourseTaskFile, CourseTopic, ExtraClass, TopicStatus,
 } from './types';
 import { db, likePattern, nowIso } from './db';
 import { deleteFile, deleteOwnerFiles, guessMime, importBytes, importFile } from './files';
@@ -105,22 +105,41 @@ const atTime = (day: Date, hhmm: string) => {
   return d;
 };
 
+/** Whether classes that start at `startTime` are off on a day, because of a holiday or an exam week. */
+export function isDayOff(day: string, startTime: string, events: AcademicEvent[]): boolean {
+  return events.some((e) => e.no_classes && e.start_day <= day && day <= e.end_day
+    && !(e.start_time && day === e.start_day && startTime < e.start_time));
+}
+
 /**
- * Concrete classes between two dates (inclusive), from the weekly timetable,
- * respecting each course's term dates when set.
+ * Concrete classes between two dates (inclusive), from the weekly timetable, respecting
+ * each course's term dates. With the academic calendar, days off have no classes and make-up
+ * days have the classes of the day they stand in for; arranged extra classes are added.
  */
-export function classesBetween(sessions: CourseSession[], courses: Course[], from: Date, to: Date): ClassOccurrence[] {
+export function classesBetween(
+  sessions: CourseSession[], courses: Course[], from: Date, to: Date,
+  plan: { events: AcademicEvent[]; extras: ExtraClass[] } = { events: [], extras: [] },
+): ClassOccurrence[] {
   const byId = new Map(courses.map((c) => [c.id, c]));
+  const makeupDays = plan.events.filter((e) => e.kind === 'makeup' && e.replaces_day);
   const out: ClassOccurrence[] = [];
   for (let day = startOfDay(from); day <= to; day = addDays(day, 1)) {
     const key = toDateInput(day);
-    for (const session of sessions) {
+    const makeup = makeupDays.find((e) => e.start_day === key);
+    const add = (session: CourseSession, isMakeup: boolean) => {
       const course = byId.get(session.course_id);
-      if (!course || session.weekday !== weekdayOf(day)) continue;
-      if (course.term_start && key < course.term_start) continue;
-      if (course.term_end && key > course.term_end) continue;
-      out.push({ session, course, day: key, start: atTime(day, session.start_time), end: atTime(day, session.end_time) });
+      if (!course || (course.term_start && key < course.term_start) || (course.term_end && key > course.term_end)) return;
+      out.push({
+        session, course, day: key, start: atTime(day, session.start_time), end: atTime(day, session.end_time), ...(isMakeup && { makeup: true }),
+      });
+    };
+    for (const session of sessions) {
+      if (session.weekday === weekdayOf(day) && !isDayOff(key, session.start_time, plan.events)) add(session, false);
+      if (makeup && session.weekday === weekdayOf(new Date(`${makeup.replaces_day}T00:00`))
+        && !(makeup.start_time && session.start_time < makeup.start_time)) add(session, true);
     }
+    // Negative ids: these have no row in the timetable.
+    for (const x of plan.extras) if (x.day === key) add({ ...x, id: -x.id, weekday: weekdayOf(day) }, true);
   }
   return out.sort((a, b) => a.start.getTime() - b.start.getTime());
 }
@@ -175,22 +194,29 @@ export async function listCourseFiles(courseId: number): Promise<CourseFile[]> {
   );
 }
 
+/** Every topic and every library file, for Ask and smart upload. */
+export const listAllTopics = async () => (await db()).select<CourseTopic[]>('SELECT * FROM course_topics ORDER BY course_id, sort_order, id');
+export const listAllCourseFiles = async () => (await db()).select<CourseFile[]>('SELECT * FROM course_files WHERE hidden = 0 ORDER BY course_id, original_name');
+
 export async function getCourseFile(id: number): Promise<CourseFile | null> {
   return (await (await db()).select<CourseFile[]>('SELECT * FROM course_files WHERE id = $1', [id]))[0] ?? null;
 }
 
 export async function addCourseFiles(
   courseId: number, sourcePaths: string[], topicId: number | null = null, folderId: number | null = null,
-): Promise<void> {
+): Promise<number[]> {
   const d = await db();
+  const ids: number[] = [];
   for (const sourcePath of sourcePaths) {
     const f = await importFile('courses', courseId, sourcePath);
-    await d.execute(
+    const r = await d.execute(
       `INSERT INTO course_files (course_id, topic_id, folder_id, original_name, stored_name, mime, size)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [courseId, topicId, folderId, f.original_name, f.stored_name, guessMime(f.original_name), f.size],
     );
+    ids.push(r.lastInsertId as number);
   }
+  return ids;
 }
 
 /** Stores a pasted image for notes. Hidden: it belongs to the note, not the library listing. */
