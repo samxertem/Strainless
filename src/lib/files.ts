@@ -28,6 +28,14 @@ export const fileUrl = async (area: FileArea, ownerId: number, storedName: strin
 export const readFile = (area: FileArea, ownerId: number, storedName: string) =>
   invoke<ArrayBuffer>('read_file', { area, ownerId, storedName });
 
+/** The contents of a file that was picked or dropped but not added yet. */
+export const readPicked = (path: string) => invoke<ArrayBuffer>('read_picked', { path });
+
+/** Keeps a photo that was just taken until it has its place. Returns a path like one from a file picker.
+ *  The name travels in a header, so it has to be plain ASCII. */
+export const stashFile = (name: string, bytes: Uint8Array) =>
+  invoke<string>('stash_file', bytes, { headers: { 'x-name': name } });
+
 export const openFile = (area: FileArea, ownerId: number, storedName: string) =>
   invoke<void>('open_file', { area, ownerId, storedName });
 

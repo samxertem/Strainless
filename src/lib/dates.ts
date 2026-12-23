@@ -1,4 +1,5 @@
 import type { Item } from './types';
+import { language, translate, type Language } from './i18n';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,23 +61,36 @@ export function joinDue(date: string, time: string): Pick<Item, 'due_at' | 'all_
   return { due_at: new Date(`${date}T${time}`).toISOString(), all_day: false };
 }
 
-const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
-const shortDate = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-const longDate = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const formatters = (code: string) => ({
+  weekday: new Intl.DateTimeFormat(code, { weekday: 'long' }),
+  short: new Intl.DateTimeFormat(code, { weekday: 'short', day: 'numeric', month: 'short' }),
+  long: new Intl.DateTimeFormat(code, { weekday: 'long', day: 'numeric', month: 'long' }),
+});
+const FORMATS: Record<Language, ReturnType<typeof formatters>> = { en: formatters('en-GB'), tr: formatters('tr-TR') };
 const time24 = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-export const formatLongDate = (d: Date) => longDate.format(d);
+export const formatLongDate = (d: Date) => FORMATS[language].long.format(d);
+/** "Mon 3 Nov" / "3 Kas Pzt" */
+export const formatDay = (d: Date, lang: Language = language) => FORMATS[lang].short.format(d);
+/** "14:00" in every language. */
+export const formatTime = (d: Date) => time24.format(d);
+
+/** Monday first: "Mon" … "Sun", or the full names. */
+export const weekdayNames = (style: 'short' | 'long' | 'narrow' = 'short', lang: Language = language): string[] => {
+  const f = new Intl.DateTimeFormat(lang === 'tr' ? 'tr-TR' : 'en-GB', { weekday: style });
+  return Array.from({ length: 7 }, (_, i) => f.format(new Date(2024, 0, 1 + i))); // 1 January 2024 was a Monday
+};
 
 /** "Today 14:00", "Tomorrow", "Friday", "Mon 3 Nov 09:30". */
-export function formatDue(item: Pick<Item, 'due_at' | 'all_day'>, now: Date): string {
+export function formatDue(item: Pick<Item, 'due_at' | 'all_day'>, now: Date, lang: Language = language): string {
   const due = effectiveDue(item);
   if (!due) return '';
   const days = dayDiff(now, due);
   const day =
-    days === 0 ? 'Today'
-    : days === 1 ? 'Tomorrow'
-    : days === -1 ? 'Yesterday'
-    : days > 1 && days < 7 ? weekday.format(due)
-    : shortDate.format(due);
+    days === 0 ? translate(lang, 'Today')
+    : days === 1 ? translate(lang, 'Tomorrow')
+    : days === -1 ? translate(lang, 'Yesterday')
+    : days > 1 && days < 7 ? FORMATS[lang].weekday.format(due)
+    : FORMATS[lang].short.format(due);
   return item.all_day ? day : `${day} ${time24.format(due)}`;
 }

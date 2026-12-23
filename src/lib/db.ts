@@ -2,8 +2,9 @@ import Database from '@tauri-apps/plugin-sql';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type {
   Attachment, BackupManifest, Category, Item, ItemPatch, JournalBlock, JournalDay, JournalFont, JournalHit, NewItem,
-  SearchHit, Settings,
+  SearchHit, Settings, Status,
 } from './types';
+import { nextDue } from './repeat';
 import { CATEGORY_COLORS, DEFAULT_SETTINGS } from './types';
 import { deleteFile, deleteOwnerFiles, guessMime, importFile } from './files';
 
@@ -35,6 +36,29 @@ export async function ensureCourse(name: string | null | undefined): Promise<voi
 
 export async function listCategories(): Promise<Category[]> {
   return (await db()).select<Category[]>('SELECT * FROM categories ORDER BY sort_order, id');
+}
+
+/** The categories every app starts with: English, Turkish. */
+export const DEFAULT_CATEGORIES: [string, string][] = [
+  ['Assignments', 'Ödevler'], ['Quizzes', 'Quizler'], ['Midterms', 'Vizeler'], ['Finals', 'Finaller'], ['Projects', 'Projeler'],
+  ['Graduation', 'Mezuniyet'], ['Graduation & ÇAP', 'Mezuniyet & ÇAP'], ['Masters', 'Yüksek lisans'], ['Scholarships', 'Burslar'], ['Applications', 'Başvurular'],
+  ['Language Exams', 'Dil sınavları'], ['Documents', 'Evraklar'], ['Meetings', 'Toplantılar'], ['Career', 'Kariyer'], ['Personal', 'Kişisel'],
+  ['Internship', 'Staj'], ['Research', 'Araştırma'],
+];
+
+/** Shows the starting categories in the chosen language. Names someone typed are never touched. */
+export async function translateCategories(to: 'en' | 'tr'): Promise<void> {
+  const names = new Set((await listCategories()).map((c) => c.name));
+  const d = await db();
+  for (const [en, tr] of DEFAULT_CATEGORIES) {
+    const [from, name] = to === 'tr' ? [en, tr] : [tr, en];
+    if (!names.has(from) || names.has(name)) continue;
+    // Not a change to sync: the other device may be in the other language.
+    const mark = "FROM sync_rows WHERE tbl = 'categories' AND row_key = (SELECT CAST(id AS TEXT) FROM categories WHERE name = $1)";
+    const [{ at }] = await d.select<{ at: string }[]>(`SELECT changed_at AS at ${mark}`, [from]);
+    await d.execute('UPDATE categories SET name = $1 WHERE name = $2', [name, from]);
+    await d.execute(`UPDATE sync_rows SET changed_at = $2 WHERE uid = (SELECT uid ${mark}) AND tbl = 'categories'`, [name, at]);
+  }
 }
 
 export async function createCategory(name: string, color: string): Promise<void> {
@@ -90,7 +114,7 @@ export async function createItem(input: NewItem): Promise<number> {
 }
 
 // Whitelist: column names are interpolated into SQL, so they must never come from input.
-const PATCHABLE = ['title', 'category_id', 'course', 'due_at', 'all_day', 'status', 'priority', 'notes_md'] as const;
+const PATCHABLE = ['title', 'category_id', 'course', 'due_at', 'all_day', 'status', 'priority', 'notes_md', 'repeat_rule', 'repeat_until'] as const;
 
 export async function updateItem(id: number, patch: ItemPatch): Promise<void> {
   const sets: string[] = [];
@@ -113,6 +137,32 @@ export async function updateItem(id: number, patch: ItemPatch): Promise<void> {
 
   values.push(id);
   await (await db()).execute(`UPDATE items SET ${sets.join(', ')} WHERE id = $${values.length}`, values);
+  if (patch.status !== undefined) await followRepeat(id, patch.status);
+}
+
+/** Finishing a repeating task opens the next one; reopening it takes an untouched next one away again. */
+async function followRepeat(id: number, status: Status): Promise<void> {
+  const d = await db();
+  const row = (await d.select<ItemRow[]>('SELECT *, 0 AS attachment_count FROM items WHERE id = $1', [id]))[0];
+  if (!row?.repeat_rule) return;
+  if (status === 'done' && row.repeat_next_id === null) {
+    const due = nextDue({ ...row, all_day: row.all_day === 1 }, new Date());
+    if (!due) return;
+    const r = await d.execute(
+      `INSERT INTO items (title, category_id, course, due_at, all_day, priority, notes_md, repeat_rule, repeat_until)
+       SELECT title, category_id, course, $1, all_day, priority, notes_md, repeat_rule, repeat_until FROM items WHERE id = $2`,
+      [due, id],
+    );
+    await d.execute('UPDATE items SET repeat_next_id = $1 WHERE id = $2', [r.lastInsertId, id]);
+  } else if (status !== 'done' && row.repeat_next_id !== null) {
+    const next = (await d.select<{ id: number }[]>(
+      `SELECT id FROM items WHERE id = $1 AND status = 'todo' AND updated_at = created_at
+         AND NOT EXISTS (SELECT 1 FROM attachments WHERE item_id = $1)`,
+      [row.repeat_next_id],
+    ))[0];
+    if (next) await deleteItem(next.id);
+    await d.execute('UPDATE items SET repeat_next_id = NULL WHERE id = $1', [id]);
+  }
 }
 
 export async function deleteItem(id: number): Promise<void> {
@@ -264,23 +314,30 @@ export async function exportBackup(dest: string): Promise<BackupManifest> {
     schema_version: (await schemaStatus()).current,
     created_at: nowIso(),
     item_count: await count('items'),
-    attachment_count: await count('attachments'),
+    attachment_count: (await count('attachments')) + (await count('course_files')) + (await count('documents')),
   };
   await invoke('write_backup', { dest, manifest });
   return manifest;
 }
 
-export const inspectBackup = (path: string) => invoke<BackupManifest>('inspect_backup', { path });
+/** Fails with 'needs-password' or 'wrong-password' for a protected backup. */
+export const inspectBackup = (path: string, password: string | null) => invoke<BackupManifest>('inspect_backup', { path, password });
+
+export const backupHasPassword = () => invoke<boolean>('backup_has_password');
+export const setBackupPassword = (password: string | null) => invoke<void>('set_backup_password', { password });
+
+/** "Strainless-backup-2026-10-22", with the ending for a plain or a protected backup. */
+export const backupName = async (start: string, day: string) => `${start}-${day}.${(await backupHasPassword()) ? 'strainless' : 'zip'}`;
 
 /** Closes the database (Windows can't move open files), swaps in the backup. Caller reloads the window. */
-export async function restoreBackup(path: string): Promise<void> {
+export async function restoreBackup(path: string, password: string | null): Promise<void> {
   if (connection) {
     const open = await connection;
     connection = null;
     await open.close();
   }
   const label = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  await invoke('restore_backup', { path, label });
+  await invoke('restore_backup', { path, label, password });
 }
 
 // ---------- journal ----------
