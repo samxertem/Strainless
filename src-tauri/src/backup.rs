@@ -2,6 +2,8 @@
 //! database (`strainless.db`, made by `VACUUM INTO` on the frontend side) and
 //! the whole `attachments/` tree.
 //!
+//! With a password set, the finished zip is encrypted (see `seal.rs`) and named `.strainless`.
+//!
 //! Restore never deletes anything: the current data is first moved aside into
 //! `pre-restore-<label>/` in the data folder, and moved back if anything fails.
 
@@ -15,6 +17,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::files::{bare_name, data_dir};
+use crate::picked::{self, Local, TempPath};
+use crate::seal::{self, Key};
 use crate::LATEST_SCHEMA;
 
 const DB_FILE: &str = "strainless.db";
@@ -28,7 +32,9 @@ const DOCUMENTS: &str = "documents";
 const FILE_DIRS: [&str; 4] = [ATTACHMENTS, JOURNAL, COURSES, DOCUMENTS];
 const SNAPSHOT: &str = "backup-snapshot.db";
 const MANIFEST: &str = "manifest.json";
-/// Automatic backups are named `Strainless-auto-YYYY-MM-DD.zip`; only these are ever pruned.
+/// The key for protected backups. Outside the database, so it is never inside a backup.
+const KEY_FILE: &str = "backup.key";
+/// Automatic backups are named `Strainless-auto-YYYY-MM-DD.zip` (or `.strainless`); only these are ever pruned.
 const AUTO_PREFIX: &str = "Strainless-auto-";
 /// Formats that are already compressed: deflating them again costs time and saves nothing.
 const STORED_EXTENSIONS: [&str; 14] =
@@ -67,9 +73,35 @@ pub fn backup_snapshot_path(app: AppHandle) -> Result<String, String> {
 #[tauri::command]
 pub async fn write_backup(app: AppHandle, dest: String, manifest: Manifest) -> Result<(), String> {
     let dir = data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || write_backup_from(&dir, Path::new(&dest), &manifest))
-        .await
-        .map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = saved_key(&dir)?;
+        if !picked::is_uri(&dest) && key.is_none() {
+            return write_backup_from(&dir, Path::new(&dest), &manifest);
+        }
+        // Built in the cache first: phones can only copy to the chosen place in one go, and an
+        // unprotected zip must never exist next to a protected one.
+        let temp = TempPath::new(&app, "backup.zip")?;
+        write_backup_from(&dir, temp.path(), &manifest)?;
+        let sealed = TempPath::new(&app, "backup.strainless")?;
+        let finished = match &key {
+            Some(key) => {
+                seal::seal(temp.path(), sealed.path(), key)?;
+                sealed.path()
+            }
+            None => temp.path(),
+        };
+        if picked::is_uri(&dest) {
+            return picked::copy_out(&app, finished, &dest);
+        }
+        let partial = Path::new(&dest).with_extension("partial");
+        let copied = fs::copy(finished, &partial).and_then(|_| fs::rename(&partial, &dest)).map_err(err);
+        if copied.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        copied
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Deletes all but the newest `keep` automatic backups in `dir`. Returns how many were removed.
@@ -78,20 +110,72 @@ pub fn prune_auto_backups(dir: String, keep: usize) -> Result<usize, String> {
     prune_auto_backups_in(Path::new(&dir), keep)
 }
 
-/// Validates a backup and returns its manifest, so the UI can show what's in it before restoring.
+/// Turns the password for backups on, or off with null. Only a key made from it is kept.
+#[tauri::command(async)]
+pub fn set_backup_password(app: AppHandle, password: Option<String>) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    match password {
+        Some(password) if password.is_empty() => Err("the password is empty".into()),
+        Some(password) => save_key(&dir, &Key::new(&password)?),
+        None => match fs::remove_file(dir.join(KEY_FILE)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(err(e)),
+            _ => Ok(()),
+        },
+    }
+}
+
 #[tauri::command]
-pub fn inspect_backup(path: String) -> Result<Manifest, String> {
-    open_backup(Path::new(&path)).map(|(_, manifest)| manifest)
+pub fn backup_has_password(app: AppHandle) -> Result<bool, String> {
+    Ok(data_dir(&app)?.join(KEY_FILE).exists())
+}
+
+/// Validates a backup and returns its manifest, so the UI can show what's in it before restoring.
+#[tauri::command(async)]
+pub fn inspect_backup(app: AppHandle, path: String, password: Option<String>) -> Result<Manifest, String> {
+    let backup = Local::of(&app, &path, "inspect.zip")?;
+    let (backup, _) = unlocked(&app, backup, "inspect-open.zip", password.as_deref())?;
+    open_backup(backup.path()).map(|(_, manifest)| manifest)
 }
 
 /// Replaces the current data with the backup. The frontend must close its
 /// database connection first (Windows can't move an open file).
-#[tauri::command]
-pub fn restore_backup(app: AppHandle, path: String, label: String) -> Result<(), String> {
-    restore_backup_into(&data_dir(&app)?, Path::new(&path), bare_name(&label)?)
+#[tauri::command(async)]
+pub fn restore_backup(app: AppHandle, path: String, label: String, password: Option<String>) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    let backup = Local::of(&app, &path, "restore.zip")?;
+    let (backup, key) = unlocked(&app, backup, "restore-open.zip", password.as_deref())?;
+    restore_backup_into(&dir, backup.path(), bare_name(&label)?)?;
+    // Someone who protects their backups wants that on their new device too.
+    if let (Some(key), None) = (key, saved_key(&dir).ok().flatten()) {
+        let _ = save_key(&dir, &key);
+    }
+    Ok(())
 }
 
 // ---------- implementation ----------
+
+fn saved_key(dir: &Path) -> Result<Option<Key>, String> {
+    match fs::read(dir.join(KEY_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| "the key for protected backups is damaged; set the password again".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(err(e)),
+    }
+}
+
+fn save_key(dir: &Path, key: &Key) -> Result<(), String> {
+    fs::write(dir.join(KEY_FILE), serde_json::to_vec(key).map_err(err)?).map_err(err)
+}
+
+/// The backup as a plain zip: itself, or opened into the cache when it has a password.
+fn unlocked(app: &AppHandle, backup: Local, temp_name: &str, password: Option<&str>) -> Result<(Local, Option<Key>), String> {
+    if !seal::is_sealed(backup.path()) {
+        return Ok((backup, None));
+    }
+    let open = TempPath::new(app, temp_name)?;
+    let remembered = saved_key(&data_dir(app)?).ok().flatten();
+    let key = seal::unseal(backup.path(), open.path(), password, remembered.as_ref())?;
+    Ok((Local::Copy(open), Some(key)))
+}
 
 fn write_backup_from(dir: &Path, dest: &Path, manifest: &Manifest) -> Result<(), String> {
     let snapshot = dir.join(SNAPSHOT);
@@ -129,7 +213,7 @@ fn write_backup_from(dir: &Path, dest: &Path, manifest: &Manifest) -> Result<(),
 
 /// `Strainless-auto-2026-10-22.zip` → true. Anything else in the folder is left alone.
 fn is_auto_backup(name: &str) -> bool {
-    let Some(date) = name.strip_prefix(AUTO_PREFIX).and_then(|rest| rest.strip_suffix(".zip")) else {
+    let Some(date) = name.strip_prefix(AUTO_PREFIX).and_then(|rest| rest.strip_suffix(".zip").or_else(|| rest.strip_suffix(".strainless"))) else {
         return false;
     };
     date.len() == 10 && date.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
@@ -434,6 +518,7 @@ mod tests {
         for day in ["2026-09-01", "2026-09-08", "2026-09-15", "2026-09-22", "2026-09-29", "2026-10-06"] {
             write(&dir.join(format!("Strainless-auto-{day}.zip")), day);
         }
+        fs::rename(dir.join("Strainless-auto-2026-10-06.zip"), dir.join("Strainless-auto-2026-10-06.strainless")).unwrap();
         write(&dir.join("Strainless-backup-2026-08-01.zip"), "manual");
         write(&dir.join("Strainless-auto-notes.zip"), "not a dated backup");
         write(&dir.join("thesis.docx"), "precious");
@@ -441,7 +526,8 @@ mod tests {
         assert_eq!(prune_auto_backups_in(&dir, 4).unwrap(), 2);
         assert!(!dir.join("Strainless-auto-2026-09-01.zip").exists());
         assert!(!dir.join("Strainless-auto-2026-09-08.zip").exists());
-        for day in ["2026-09-15", "2026-09-22", "2026-09-29", "2026-10-06"] {
+        assert!(dir.join("Strainless-auto-2026-10-06.strainless").exists(), "protected ones count too");
+        for day in ["2026-09-15", "2026-09-22", "2026-09-29"] {
             assert!(dir.join(format!("Strainless-auto-{day}.zip")).exists(), "{day} is one of the newest four");
         }
         assert!(dir.join("Strainless-backup-2026-08-01.zip").exists());

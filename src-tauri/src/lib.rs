@@ -2,6 +2,7 @@ mod backup;
 mod files;
 mod phone;
 mod picked;
+mod seal;
 
 use tauri_plugin_sql::{Migration, MigrationKind};
 
@@ -91,6 +92,8 @@ pub fn run() {
             backup::inspect_backup,
             backup::restore_backup,
             backup::prune_auto_backups,
+            backup::set_backup_password,
+            backup::backup_has_password,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Strainless");
