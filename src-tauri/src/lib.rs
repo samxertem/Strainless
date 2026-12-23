@@ -3,6 +3,7 @@ mod files;
 mod phone;
 mod picked;
 mod seal;
+mod sync;
 
 use tauri_plugin_sql::{Migration, MigrationKind};
 
@@ -23,6 +24,7 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     (9, "folders and documents", include_str!("../migrations/009_folders.sql")),
     (10, "general categories", include_str!("../migrations/010_general_categories.sql")),
     (11, "attendance, academic calendar, grades, flashcards", include_str!("../migrations/011_student_life.sql")),
+    (12, "sync between devices", include_str!("../migrations/012_sync.sql")),
 ];
 
 /// Highest schema version this build understands; backups from newer builds are refused.
@@ -48,6 +50,7 @@ pub fn run() {
         .collect();
 
     tauri::Builder::default()
+        .manage(sync::SyncState::default())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(DB_URL, migrations)
@@ -94,6 +97,14 @@ pub fn run() {
             backup::prune_auto_backups,
             backup::set_backup_password,
             backup::backup_has_password,
+            sync::sync_status,
+            sync::sync_start,
+            sync::sync_invite,
+            sync::sync_stop_inviting,
+            sync::sync_join,
+            sync::sync_now,
+            sync::sync_typing,
+            sync::sync_forget,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Strainless");

@@ -1,4 +1,6 @@
+import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAndroid } from './platform';
 
 export type ThemePref = 'system' | 'light' | 'dark';
 const THEME_KEY = 'strainless.theme';
@@ -26,6 +28,10 @@ export function useTheme() {
     const apply = () => {
       const dark = pref === 'dark' || (pref === 'system' && media.matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      if (isAndroid) {
+        const color = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim();
+        invoke('set_bars', { color, dark }).catch((e) => console.error('system bars', e));
+      }
     };
     apply();
     if (pref !== 'system') return;
@@ -82,5 +88,31 @@ export function useDebouncedSave<P extends object>(save: (patch: P) => void, del
   }, []);
 
   useEffect(() => flush, [flush]);
+  // A phone may close an app in the background without warning, so save when it's put away.
+  useEffect(() => {
+    const onHide = () => document.hidden && flush();
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, [flush]);
   return { queue, flush, cancel };
+}
+
+/** Longer than editors wait before saving, shorter than sync waits after typing (TYPING_MS in sync.ts). */
+const SETTLED_MS = 3000;
+
+/**
+ * Text being edited. Keeps what is typed, but follows the saved text when that changes later:
+ * then another device has synced. Right after typing, a change is only the editor's own save.
+ */
+export function useDraft(saved: string): [string, (value: string) => void] {
+  const [draft, setDraft] = useState(saved);
+  const typedAt = useRef(0);
+  useEffect(() => {
+    if (Date.now() - typedAt.current > SETTLED_MS) setDraft(saved);
+  }, [saved]);
+  const type = useCallback((value: string) => {
+    typedAt.current = Date.now();
+    setDraft(value);
+  }, []);
+  return [draft, type];
 }
