@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Flag, MapPin, Plus } from 'lucide-react';
-import type { Category, ClassOccurrence, Course, CourseSession, Item, NewItem } from '../lib/types';
+import { CalendarRange, ScanText, ChevronLeft, ChevronRight, Flag, MapPin, Plus } from 'lucide-react';
+import type { AcademicEvent, Category, ClassOccurrence, Course, CourseSession, Item, NewItem, SchoolData } from '../lib/types';
 import { SESSION_KIND_LABELS } from '../lib/types';
-import { addDays, dayDiff, effectiveDue, startOfDay, startOfWeek, toDateInput } from '../lib/dates';
+import { addDays, dayDiff, effectiveDue, startOfDay, startOfWeek, toDateInput, weekdayNames } from '../lib/dates';
 import { compareItems } from '../lib/buckets';
 import { classesBetween } from '../lib/courses';
 import { ItemRow, type RowContext } from './ItemRow';
+import { isMobile } from '../lib/platform';
+import { t, locale } from '../lib/i18n';
+import { EVENT_LABELS } from './school/AcademicCalendarDialog';
 import { Modal, Segmented } from './ui';
 
 interface Props {
@@ -13,16 +16,19 @@ interface Props {
   categories: Category[];
   courses: Course[];
   sessions: CourseSession[];
+  school: SchoolData;
+  onAcademicCalendar: () => void;
+  onReadTimetable: () => void;
   ctx: RowContext;
   onAdd: (input: NewItem) => Promise<void>;
   onOpenCourse: (courseId: number) => void;
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const monthTitle = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
-const weekTitle = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
-const dayTitle = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-const time24 = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const WEEKDAYS = weekdayNames('short');
+const monthTitle = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
+const weekTitle = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+const dayTitle = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long' });
+const time24 = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
 const MAX_PER_CELL = 3;
 const HOUR_PX = 46;
 const PREFS_KEY = 'strainless.calendar';
@@ -41,7 +47,7 @@ function readPrefs(): { mode: 'month' | 'week'; classesInMonth: boolean } {
   }
 }
 
-export function CalendarView({ items, categories, courses, sessions, ctx, onAdd, onOpenCourse }: Props) {
+export function CalendarView({ items, categories, courses, sessions, school, onAcademicCalendar, onReadTimetable, ctx, onAdd, onOpenCourse }: Props) {
   const { now, categoriesById } = ctx;
   const [prefs, setPrefs] = useState(readPrefs);
   const [cursor, setCursor] = useState(() => startOfDay(now)); // any day inside the shown month/week
@@ -80,9 +86,18 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
   const classesByDay = useMemo(() => {
     const map = new Map<string, ClassOccurrence[]>();
     const [from, to] = [rangeStart, rangeEnd].map((k) => new Date(`${k}T00:00`));
-    for (const c of classesBetween(sessions, courses, from, to)) map.set(c.day, [...(map.get(c.day) ?? []), c]);
+    for (const c of classesBetween(sessions, courses, from, to, school)) map.set(c.day, [...(map.get(c.day) ?? []), c]);
     return map;
-  }, [sessions, courses, rangeStart, rangeEnd]);
+  }, [sessions, courses, school, rangeStart, rangeEnd]);
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, AcademicEvent[]>();
+    for (let d = new Date(`${rangeStart}T00:00`); toDateInput(d) <= rangeEnd; d = addDays(d, 1)) {
+      const key = toDateInput(d);
+      const on = school.events.filter((e) => e.start_day <= key && key <= e.end_day);
+      if (on.length) map.set(key, on);
+    }
+    return map;
+  }, [school.events, rangeStart, rangeEnd]);
 
   const todayKey = toDateInput(now);
   const shift = (delta: number) =>
@@ -95,27 +110,33 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h2 className="mr-2 text-lg font-semibold text-ink">{title}</h2>
-        <button type="button" onClick={() => shift(-1)} title="Previous"
+        <button type="button" onClick={() => shift(-1)} title={t('Previous')}
           className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink"><ChevronLeft size={16} /></button>
-        <button type="button" onClick={() => shift(1)} title="Next"
+        <button type="button" onClick={() => shift(1)} title={t('Next')}
           className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink"><ChevronRight size={16} /></button>
         <button type="button" onClick={() => setCursor(startOfDay(now))}
-          className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink hover:bg-surface-2">Today</button>
-        <div className="ml-auto flex items-center gap-3">
+          className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink hover:bg-surface-2">{t('Today')}</button>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <button type="button" onClick={onAcademicCalendar} className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink">
+            <CalendarRange size={13} /> {t('Academic calendar')}
+          </button>
+          <button type="button" onClick={onReadTimetable} title={t('Reads your class times from a photo or screenshot')} className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink">
+            <ScanText size={13} /> {t('Timetable from a photo')}
+          </button>
           {prefs.mode === 'month' && sessions.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-muted">
               <input type="checkbox" checked={prefs.classesInMonth}
                 onChange={(e) => setPrefs({ ...prefs, classesInMonth: e.target.checked })} />
-              Show classes
+              {t('Show classes')}
             </label>
           )}
-          <Segmented options={[{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }]} value={prefs.mode}
+          <Segmented options={[{ value: 'month', label: t('Month') }, { value: 'week', label: t('Week') }]} value={prefs.mode}
             onChange={(mode) => setPrefs({ ...prefs, mode })} />
         </div>
       </div>
 
       {prefs.mode === 'week' ? (
-        <WeekGrid days={days} byDay={byDay} classesByDay={classesByDay} ctx={ctx} todayKey={todayKey}
+        <WeekGrid days={days} eventsByDay={eventsByDay} byDay={byDay} classesByDay={classesByDay} ctx={ctx} todayKey={todayKey}
           onOpenCourse={onOpenCourse} onOpenDay={setOpenDay} />
       ) : (
         <div className="overflow-hidden rounded-xl border border-line bg-surface">
@@ -132,20 +153,32 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
               const inMonth = day.getMonth() === month.getMonth();
               const isToday = key === todayKey;
               const weekend = i % 7 >= 5;
+              const events = eventsByDay.get(key) ?? [];
+              const off = events.some((e) => e.no_classes && e.kind === 'holiday');
               const room = Math.max(0, MAX_PER_CELL - classes.length);
               return (
                 <div key={key} onClick={() => setOpenDay(key)}
-                  className={`group min-h-28 cursor-default border-line p-1.5 transition-colors hover:bg-surface-2 ${
+                  className={`group min-h-28 max-md:min-h-16 cursor-default border-line p-1.5 transition-colors hover:bg-surface-2 ${
                     i % 7 !== 6 ? 'border-r' : ''} ${i < days.length - 7 ? 'border-b' : ''} ${
-                    weekend ? 'bg-surface-2/40' : ''}`}>
+                    off ? 'bg-accent-soft/60' : weekend ? 'bg-surface-2/40' : ''}`}>
                   <div className="mb-1 flex items-center justify-between">
                     <span className={`flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${
                       isToday ? 'bg-accent font-semibold text-surface' : inMonth ? 'text-ink' : 'text-muted/50'}`}>
                       {day.getDate()}
                     </span>
-                    <Plus size={12} className="text-muted opacity-0 group-hover:opacity-100" />
+                    <Plus size={12} className="text-muted opacity-0 group-hover:opacity-100 max-md:hidden" />
                   </div>
-                  <div className="space-y-0.5">
+                  {/* Too narrow for titles on a phone: a dot per item, and the day opens on tap. */}
+                  <div className="flex flex-wrap gap-1 px-1 md:hidden">
+                    {events.length > 0 && <span className="h-1 w-full rounded-full bg-accent/50" />}
+                    {classes.map((c) => <span key={`c${c.session.id}`} className="h-1.5 w-3 rounded-full" style={{ background: c.course.color }} />)}
+                    {list.slice(0, 6).map((item) => (
+                      <span key={item.id} className={`size-1.5 rounded-full ${item.status === 'done' ? 'opacity-30' : ''}`}
+                        style={{ background: categoriesById.get(item.category_id)?.color ?? 'var(--muted)' }} />
+                    ))}
+                  </div>
+                  <div className="space-y-0.5 max-md:hidden">
+                    {events.map((e) => <EventBand key={e.id} event={e} quiet={key !== e.start_day && i % 7 !== 0} />)}
                     {classes.map((c) => (
                       <button key={`${c.session.id}`} type="button" title={`${c.course.name} ${SESSION_KIND_LABELS[c.session.kind]}`}
                         onClick={(e) => {
@@ -162,7 +195,7 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
                       <CalendarChip key={item.id} item={item} category={categoriesById.get(item.category_id)} ctx={ctx} />
                     ))}
                     {list.length > Math.max(1, room) && (
-                      <div className="px-1 text-[11px] text-muted">+{list.length - Math.max(1, room)} more</div>
+                      <div className="px-1 text-[11px] text-muted">{t('+{n} more', { n: list.length - Math.max(1, room) })}</div>
                     )}
                   </div>
                 </div>
@@ -173,7 +206,7 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
       )}
 
       {openDay && (
-        <DayPanel dateKey={openDay} items={byDay.get(openDay) ?? []} classes={classesByDay.get(openDay) ?? []}
+        <DayPanel dateKey={openDay} events={eventsByDay.get(openDay) ?? []} items={byDay.get(openDay) ?? []} classes={classesByDay.get(openDay) ?? []}
           categories={categories} ctx={ctx} onAdd={onAdd} onOpenCourse={onOpenCourse} onClose={() => setOpenDay(null)} />
       )}
     </div>
@@ -183,6 +216,7 @@ export function CalendarView({ items, categories, courses, sessions, ctx, onAdd,
 interface WeekProps {
   days: Date[];
   byDay: Map<string, Item[]>;
+  eventsByDay: Map<string, AcademicEvent[]>;
   classesByDay: Map<string, ClassOccurrence[]>;
   ctx: RowContext;
   todayKey: string;
@@ -217,7 +251,7 @@ function lanes(classes: ClassOccurrence[]): { c: ClassOccurrence; lane: number; 
 }
 
 /** Mon–Sun time grid: classes as blocks, timed deadlines as flags, all-day items on top. */
-function WeekGrid({ days, byDay, classesByDay, ctx, todayKey, onOpenCourse, onOpenDay }: WeekProps) {
+function WeekGrid({ days, byDay, eventsByDay, classesByDay, ctx, todayKey, onOpenCourse, onOpenDay }: WeekProps) {
   const keys = days.map(toDateInput);
   const timed = keys.flatMap((k) => (byDay.get(k) ?? []).filter((i) => !i.all_day));
   const allClasses = keys.flatMap((k) => classesByDay.get(k) ?? []);
@@ -229,7 +263,8 @@ function WeekGrid({ days, byDay, classesByDay, ctx, todayKey, onOpenCourse, onOp
   const nowMinutes = minutesOf(ctx.now);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-surface">
+    <div className="overflow-x-auto overflow-y-hidden rounded-xl border border-line bg-surface">
+      <div className="max-md:min-w-[720px]">
       <div className="grid border-b border-line" style={{ gridTemplateColumns: '52px repeat(7, minmax(0, 1fr))' }}>
         <div />
         {days.map((d, i) => (
@@ -243,9 +278,10 @@ function WeekGrid({ days, byDay, classesByDay, ctx, todayKey, onOpenCourse, onOp
 
       {/* All-day items */}
       <div className="grid border-b border-line" style={{ gridTemplateColumns: '52px repeat(7, minmax(0, 1fr))' }}>
-        <div className="px-1.5 py-1 text-right text-[10px] text-muted">all day</div>
+        <div className="px-1.5 py-1 text-right text-[10px] text-muted">{t('all day')}</div>
         {keys.map((k) => (
           <div key={k} className="min-h-8 space-y-0.5 border-l border-line p-1">
+            {(eventsByDay.get(k) ?? []).map((e) => <EventBand key={e.id} event={e} />)}
             {(byDay.get(k) ?? []).filter((i) => i.all_day).map((item) => (
               <CalendarChip key={item.id} item={item} category={ctx.categoriesById.get(item.category_id)} ctx={ctx} />
             ))}
@@ -308,6 +344,7 @@ function WeekGrid({ days, byDay, classesByDay, ctx, todayKey, onOpenCourse, onOp
           ))}
         </div>
       </div>
+      </div>
     </div>
   );
 }
@@ -338,8 +375,18 @@ function CalendarChip({ item, category, ctx }: { item: Item; category: Category 
   );
 }
 
+/** A holiday, exam week or deadline of the academic calendar. */
+function EventBand({ event, quiet }: { event: AcademicEvent; quiet?: boolean }) {
+  return (
+    <div title={event.title} className="truncate rounded bg-accent-soft px-1 py-0.5 text-[11px] leading-tight text-accent">
+      {quiet ? '\u00a0' : event.title}
+    </div>
+  );
+}
+
 interface DayPanelProps {
   dateKey: string;
+  events: AcademicEvent[];
   items: Item[];
   classes: ClassOccurrence[];
   categories: Category[];
@@ -350,7 +397,7 @@ interface DayPanelProps {
 }
 
 /** Everything on one day (classes and deadlines), plus a quick way to add something to it. */
-function DayPanel({ dateKey, items, classes, categories, ctx, onAdd, onOpenCourse, onClose }: DayPanelProps) {
+function DayPanel({ dateKey, events, items, classes, categories, ctx, onAdd, onOpenCourse, onClose }: DayPanelProps) {
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? 0);
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -367,18 +414,23 @@ function DayPanel({ dateKey, items, classes, categories, ctx, onAdd, onOpenCours
   return (
     <Modal title={dayTitle.format(date)} onClose={onClose} width="w-[560px]">
       <div className="p-4">
-        <form onSubmit={submit} className="mb-4 flex gap-2">
-          <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)}
-            placeholder={past ? 'Add something for this (past) day…' : 'Add something due this day…'}
-            className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-accent" />
+        <form onSubmit={submit} className="mb-4 flex gap-2 max-md:flex-wrap">
+          <input autoFocus={!isMobile} value={title} onChange={(e) => setTitle(e.target.value)}
+            placeholder={past ? t('Add something for this (past) day…') : t('Add something due this day…')}
+            className="min-w-0 flex-1 max-md:basis-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-ink outline-none placeholder:text-muted/70 focus:border-accent" />
           <select value={categoryId} onChange={(e) => setCategoryId(Number(e.target.value))}
             className="max-w-40 rounded-lg border border-line bg-surface px-2 text-xs text-ink outline-none">
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button type="submit" disabled={!title.trim()}
-            className="rounded-lg bg-accent px-3 text-sm font-medium text-surface disabled:opacity-40">Add</button>
+            className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-surface disabled:opacity-40">{t('Add')}</button>
         </form>
 
+        {events.map((e) => (
+          <p key={e.id} className="mb-2 rounded-lg bg-accent-soft px-3 py-2 text-sm text-ink">
+            {e.title} <span className="text-xs text-muted">· {t(EVENT_LABELS[e.kind])}{e.no_classes ? ` · ${t('no classes')}` : ''}</span>
+          </p>
+        ))}
         {classes.length > 0 && (
           <div className="mb-3 space-y-1.5">
             {classes.map((c) => (
@@ -401,7 +453,7 @@ function DayPanel({ dateKey, items, classes, categories, ctx, onAdd, onOpenCours
             ))}
           </div>
         ) : (
-          classes.length === 0 && <p className="py-6 text-center text-sm text-muted">Nothing on this day.</p>
+          classes.length === 0 && <p className="py-6 text-center text-sm text-muted">{t('Nothing on this day.')}</p>
         )}
       </div>
     </Modal>
