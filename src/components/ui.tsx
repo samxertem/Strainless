@@ -6,7 +6,7 @@ import { MARK_END, MARK_START, STATUS_LABELS } from '../lib/types';
 /** Modifier key label for shortcuts: ⌘ on macOS, Ctrl+ elsewhere. */
 export const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
 
-const MARKED_PART =new RegExp(`(${MARK_START}[^${MARK_END}]*${MARK_END})`);
+const MARKED_PART = new RegExp(`(${MARK_START}[^${MARK_END}]*${MARK_END})`);
 
 /** Renders search-highlighted text as React nodes (never as HTML, so notes can't inject markup). */
 export function Marked({ text, className }: { text: string; className?: string }) {
@@ -36,6 +36,7 @@ export function Modal({ title, onClose, width = 'w-[540px]', children, footer }:
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault();
       e.stopImmediatePropagation();
       onClose();
     };
@@ -44,10 +45,10 @@ export function Modal({ title, onClose, width = 'w-[540px]', children, footer }:
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6 max-md:p-3" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`flex max-h-[85vh] ${width} max-w-full flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-2xl`}
+        className={`flex max-h-[85vh] max-md:max-h-full ${width} max-w-full flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-2xl`}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
@@ -121,13 +122,13 @@ interface SegmentedProps<T extends string | number> {
 
 export function Segmented<T extends string | number>({ options, value, onChange }: SegmentedProps<T>) {
   return (
-    <div className="inline-flex rounded-lg bg-surface-2 p-0.5">
+    <div className="inline-flex max-w-full overflow-x-auto rounded-lg bg-surface-2 p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
-          className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
+          className={`shrink-0 rounded-md px-2.5 py-1 text-xs transition-colors pointer-coarse:py-2 ${
             o.value === value ? 'bg-surface font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'
           }`}
         >
