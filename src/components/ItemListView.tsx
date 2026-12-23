@@ -4,6 +4,7 @@ import type { Category, Item, Status } from '../lib/types';
 import { compareItems } from '../lib/buckets';
 import { Section } from './Section';
 import { ItemRow, type RowContext } from './ItemRow';
+import { t } from '../lib/i18n';
 
 interface Props {
   items: Item[];
@@ -18,10 +19,10 @@ interface Props {
 type StatusFilter = 'open' | Exclude<Status, 'done'>;
 
 const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
-  { value: 'open', label: 'All open' },
-  { value: 'todo', label: 'To do' },
-  { value: 'in_progress', label: 'In progress' },
-  { value: 'waiting', label: 'Waiting' },
+  { value: 'open', label: t('All open') },
+  { value: 'todo', label: t('To do') },
+  { value: 'in_progress', label: t('In progress') },
+  { value: 'waiting', label: t('Waiting') },
 ];
 
 export function ItemListView({ items, ctx, categories, courses, fixed, emptyText }: Props) {
@@ -62,35 +63,35 @@ export function ItemListView({ items, ctx, categories, courses, fixed, emptyText
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors ${
             highOnly ? 'border-warn bg-warn-soft text-warn' : 'border-line bg-surface text-muted hover:text-ink'
           }`}>
-          <Flag size={11} /> High priority
+          <Flag size={11} /> {t('High priority')}
         </button>
         {!fixed.category && (
           <select value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)}
             className={select}>
-            <option value="">All categories</option>
+            <option value="">{t('All categories')}</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         )}
         {!fixed.course && courses.length > 0 && (
           <select value={course ?? ''} onChange={(e) => setCourse(e.target.value || null)} className={select}>
-            <option value="">All courses</option>
+            <option value="">{t('All courses')}</option>
             {courses.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         )}
         {filtering && (
           <button type="button" className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline"
             onClick={() => { setStatus('open'); setHighOnly(false); setCategoryId(null); setCourse(null); }}>
-            Clear filters
+            {t('Clear filters')}
           </button>
         )}
       </div>
 
-      <Section title={status === 'open' ? 'Open' : STATUS_FILTERS.find((f) => f.value === status)!.label}
-        count={active.length} emptyText={filtering ? 'Nothing matches these filters.' : emptyText}>
+      <Section title={status === 'open' ? t('Open') : STATUS_FILTERS.find((f) => f.value === status)!.label}
+        count={active.length} emptyText={filtering ? t('Nothing matches these filters.') : emptyText}>
         {active.map((item) => <ItemRow key={item.id} item={item} ctx={ctx} showCategory={!fixed.category} />)}
       </Section>
       {status === 'open' && done.length > 0 && (
-        <Section title="Done" count={done.length} defaultOpen={false}>
+        <Section title={t('Done')} count={done.length} defaultOpen={false}>
           {done.map((item) => <ItemRow key={item.id} item={item} ctx={ctx} showCategory={!fixed.category} />)}
         </Section>
       )}

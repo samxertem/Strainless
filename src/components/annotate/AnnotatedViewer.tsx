@@ -2,6 +2,7 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { Copy, Highlighter, PanelRightClose, PenLine, Star, StickyNote, Trash2 } from 'lucide-react';
 import type { Annotation, HighlightColor } from '../../lib/types';
 import { HIGHLIGHT_COLORS } from '../../lib/types';
@@ -9,8 +10,11 @@ import {
   anchorQuote, clearHighlights, createAnnotation, deleteAnnotation, describeRange, findTextRange, listAnnotations,
   paintHighlights, paintSearchHit, updateAnnotation, type Quote,
 } from '../../lib/annotations';
-import { useDebouncedSave } from '../../lib/hooks';
+import { useDebouncedSave, useDraft } from '../../lib/hooks';
+import { isMobile } from '../../lib/platform';
 import { InkProvider, useInkController } from './Ink';
+import { t as tr, tn } from '../../lib/i18n';
+import { errorText } from '../../lib/errors';
 
 /** What a viewer can tell the highlight layer. */
 export interface AnnotationHost {
@@ -81,12 +85,14 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
     try {
       setAnnotations(await listAnnotations(fileRef));
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }, [fileRef]);
 
   useEffect(() => {
     void reload();
+    const stop = listen('synced', () => void reload());
+    return () => { void stop.then((off) => off()); };
   }, [reload]);
 
   const findSegment = useCallback((location: number): Element | null => {
@@ -186,22 +192,43 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
     return document.getSelection();
   };
 
+  /** Offers to highlight the selected text. False when nothing in the document is selected. */
+  const offerSelection = (): boolean => {
+    const sel = currentSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+    const range = sel.getRangeAt(0);
+    const startNode = range.startContainer;
+    const startEl = startNode.nodeType === Node.TEXT_NODE ? startNode.parentElement : (startNode as Element);
+    const segment = startEl?.closest<HTMLElement>('[data-anno-segment]');
+    const quote = segment && describeRange(range, segment, Number(segment.dataset.annoSegment));
+    if (quote) setToolbar({ mode: 'new', quote, rect: range.getBoundingClientRect() });
+    return true;
+  };
+
+  // Selecting by touch (long press, then dragging the handles) never fires a mouseup, so wait
+  // for the selection itself to settle.
+  const offerRef = useRef(offerSelection);
+  offerRef.current = offerSelection;
+  useEffect(() => {
+    if (!isMobile) return;
+    let timer = 0;
+    const onChange = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => offerRef.current(), 350);
+    };
+    document.addEventListener('selectionchange', onChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onChange);
+    };
+  }, []);
+
   const onMouseUp = (e: ReactMouseEvent) => {
     if ((e.target as Element).closest('[data-anno-ui], [data-ink]')) return;
     const point = { x: e.clientX, y: e.clientY };
     // Let the browser finish updating the selection first.
     window.setTimeout(() => {
-      const sel = currentSelection();
-      if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-        const range = sel.getRangeAt(0);
-        const startNode = range.startContainer;
-        const startEl = startNode.nodeType === Node.TEXT_NODE ? startNode.parentElement : (startNode as Element);
-        const segment = startEl?.closest<HTMLElement>('[data-anno-segment]');
-        if (!segment) return;
-        const quote = describeRange(range, segment, Number(segment.dataset.annoSegment));
-        if (quote) setToolbar({ mode: 'new', quote, rect: range.getBoundingClientRect() });
-        return;
-      }
+      if (offerSelection()) return;
       // A plain click: did it land on an existing highlight?
       for (const [id, range] of ranges.current) {
         for (const r of range.getClientRects()) {
@@ -227,7 +254,7 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
       await op();
       await reload();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 
@@ -253,7 +280,7 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
 
   return (
     <HostContext.Provider value={host}>
-      <div className="flex h-full">
+      <div className="relative flex h-full">
         <div
           ref={container}
           className="relative min-w-0 flex-1"
@@ -265,15 +292,15 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
 
           <div data-anno-ui className="absolute top-3 right-5 z-10 flex gap-1.5">
             {ink && !pen.penOut && (
-              <button type="button" onClick={pen.takePen} title="Draw on the pages with a pen or highlighter"
+              <button type="button" onClick={pen.takePen} title={tr('Draw on the pages with a pen or highlighter')}
                 className="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white shadow hover:bg-black/75">
-                <PenLine size={13} /> Pen
+                <PenLine size={13} /> {tr('Pen')}
               </button>
             )}
             <button type="button" onClick={() => setPanelOpen((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white shadow hover:bg-black/75">
               <Highlighter size={13} />
-              {annotations.length > 0 ? `${annotations.length} highlight${annotations.length === 1 ? '' : 's'}` : 'Highlights'}
+              {annotations.length > 0 ? tn(annotations.length, '1 highlight', '{n} highlights') : tr('Highlights')}
             </button>
           </div>
         </div>
@@ -294,26 +321,26 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
       {toolbar && (
         <FloatingToolbar rect={toolbar.rect}>
           {HIGHLIGHT_COLORS.map((color) => (
-            <button key={color} type="button" title={`Highlight ${color}`}
+            <button key={color} type="button" title={tr('Highlight {color}', { color })}
               onClick={() => (existing ? void act(() => updateAnnotation(existing.id, { color })) : createFromToolbar(color, false))}
               className={`size-5 rounded-full ring-offset-2 ring-offset-neutral-900 hover:ring-2 hover:ring-white/60 ${
                 existing?.color === color ? 'ring-2 ring-white' : ''}`}
               style={{ background: SWATCH[color] }} />
           ))}
           <span className="mx-1 h-5 w-px bg-white/20" />
-          <ToolButton title={existing?.starred ? 'Unstar' : 'Star this quote'}
+          <ToolButton title={existing?.starred ? tr('Unstar') : tr('Star this quote')}
             onClick={() => (existing ? void act(() => updateAnnotation(existing.id, { starred: existing.starred ? 0 : 1 })) : createFromToolbar('yellow', true))}>
             <Star size={15} className={existing?.starred ? 'fill-amber-400 text-amber-400' : ''} />
           </ToolButton>
-          <ToolButton title="Copy" onClick={() => void copy(existing ? existing.quote : toolbar.mode === 'new' ? toolbar.quote.quote : '')}>
+          <ToolButton title={tr('Copy')} onClick={() => void copy(existing ? existing.quote : toolbar.mode === 'new' ? toolbar.quote.quote : '')}>
             <Copy size={15} />
           </ToolButton>
           {existing && (
             <>
-              <ToolButton title="Add a note" onClick={() => { setPanelOpen(true); setToolbar(null); }}>
+              <ToolButton title={tr('Add a note')} onClick={() => { setPanelOpen(true); setToolbar(null); }}>
                 <StickyNote size={15} />
               </ToolButton>
-              <ToolButton title="Remove highlight" onClick={() => { setToolbar(null); void act(() => deleteAnnotation(existing.id)); }}>
+              <ToolButton title={tr('Remove highlight')} onClick={() => { setToolbar(null); void act(() => deleteAnnotation(existing.id)); }}>
                 <Trash2 size={15} />
               </ToolButton>
             </>
@@ -331,8 +358,9 @@ export function AnnotatedViewer({ fileRef, segmentLabel, initialAnnotationId, in
 }
 
 function FloatingToolbar({ rect, children }: { rect: DOMRect; children: ReactNode }) {
-  // Above the selection when there's room, otherwise below it.
-  const top = rect.top > 60 ? rect.top - 48 : rect.bottom + 8;
+  // Above the selection when there's room, otherwise below it. On a phone always below, clear of
+  // the drag handles: the system's own Copy/Share menu appears above.
+  const top = isMobile ? Math.min(rect.bottom + 32, window.innerHeight - 56) : rect.top > 60 ? rect.top - 48 : rect.bottom + 8;
   const left = Math.min(Math.max(12, rect.left + rect.width / 2 - 130), window.innerWidth - 272);
   return (
     <div data-anno-ui onMouseDown={(e) => e.preventDefault()} // keep the text selection while clicking
@@ -365,21 +393,21 @@ function HighlightsPanel({ annotations, segmentLabel, activeId, onJump, onClose,
   const [starredOnly, setStarredOnly] = useState(false);
   const shown = starredOnly ? annotations.filter((a) => a.starred) : annotations;
   return (
-    <aside data-anno-ui className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-neutral-900/95 text-white">
+    <aside data-anno-ui className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-neutral-900/95 text-white max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20">
       <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
-        <span className="flex-1 text-sm font-medium">Highlights</span>
+        <span className="flex-1 text-sm font-medium">{tr('Highlights')}</span>
         <button type="button" onClick={() => setStarredOnly((v) => !v)}
           className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs ${starredOnly ? 'bg-amber-400/20 text-amber-300' : 'text-white/60 hover:text-white'}`}>
-          <Star size={12} /> Starred
+          <Star size={12} /> {tr('Starred')}
         </button>
-        <button type="button" onClick={onClose} title="Hide panel" className="rounded-md p-1 text-white/60 hover:text-white">
+        <button type="button" onClick={onClose} title={tr('Hide panel')} className="rounded-md p-1 text-white/60 hover:text-white">
           <PanelRightClose size={15} />
         </button>
       </div>
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
         {shown.length === 0 && (
           <p className="px-2 py-6 text-center text-xs leading-relaxed text-white/50">
-            Select text in the document to highlight it, star it, or copy it.
+            {tr('Select text in the document to highlight it, star it, or copy it.')}
           </p>
         )}
         {shown.map((a) => (
@@ -396,24 +424,24 @@ function PanelEntry({ a, label, active, onJump, onChange, onDelete }: {
   onChange: (patch: Partial<{ color: HighlightColor; starred: number; note: string }>) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
-  const [note, setNote] = useState(a.note);
+  const [note, setNote] = useDraft(a.note);
   const { queue } = useDebouncedSave<{ note: string }>((p) => void onChange(p), 500);
   return (
     <div className={`rounded-lg border p-3 ${active ? 'border-white/40 bg-white/10' : 'border-white/10 bg-white/5'}`}
       style={{ borderLeft: `3px solid ${SWATCH[a.color]}` }}>
       <div className="mb-1.5 flex items-center gap-2 text-[11px] text-white/50">
         <span className="flex-1">{label}</span>
-        <button type="button" title={a.starred ? 'Unstar' : 'Star'} onClick={() => void onChange({ starred: a.starred ? 0 : 1 })}>
+        <button type="button" title={a.starred ? tr('Unstar') : tr('Star')} onClick={() => void onChange({ starred: a.starred ? 0 : 1 })}>
           <Star size={13} className={a.starred ? 'fill-amber-400 text-amber-400' : 'hover:text-white'} />
         </button>
-        <button type="button" title="Remove" onClick={() => void onDelete()} className="hover:text-red-300">
+        <button type="button" title={tr('Remove')} onClick={() => void onDelete()} className="hover:text-red-300">
           <Trash2 size={12} />
         </button>
       </div>
       <button type="button" onClick={onJump} className="line-clamp-5 w-full text-left text-[13px] leading-snug text-white/90 hover:text-white">
         “{a.quote.replace(/\s+/g, ' ').trim()}”
       </button>
-      <textarea value={note} rows={1} placeholder="Add a note…"
+      <textarea value={note} rows={1} placeholder={tr('Add a note…')}
         onChange={(e) => { setNote(e.target.value); queue({ note: e.target.value }); }}
         className="field-sizing-content mt-2 w-full resize-none rounded-md bg-black/25 px-2 py-1.5 text-xs text-white outline-none placeholder:text-white/35 focus:bg-black/40" />
     </div>

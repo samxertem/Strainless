@@ -1,5 +1,6 @@
 import { File, FileArchive, FileCode, FileSpreadsheet, FileText, Image, Presentation } from 'lucide-react';
 import { fileType, type FileType } from '../lib/files';
+import { t } from '../lib/i18n';
 
 const ICONS: Record<FileType, typeof File> = {
   pdf: FileText,
@@ -26,13 +27,13 @@ export const TYPE_TINT: Record<FileType, string> = {
 
 export const TYPE_LABEL: Record<FileType, string> = {
   pdf: 'PDF',
-  slides: 'Slides',
-  doc: 'Document',
-  sheet: 'Spreadsheet',
-  image: 'Image',
-  code: 'Code',
-  archive: 'Archive',
-  other: 'File',
+  slides: t('Slides'),
+  doc: t('Document'),
+  sheet: t('Spreadsheet'),
+  image: t('Image'),
+  code: t('Code'),
+  archive: t('Archive'),
+  other: t('File'),
 };
 
 export function FileIcon({ name, size = 16, tinted = false, className = '' }: { name: string; size?: number; tinted?: boolean; className?: string }) {

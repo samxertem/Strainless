@@ -1,6 +1,7 @@
-import { Check, Flag, Paperclip } from 'lucide-react';
+import { Check, Flag, Paperclip, Repeat } from 'lucide-react';
 import type { Category, Item } from '../lib/types';
 import { effectiveDue, formatDue, dayDiff } from '../lib/dates';
+import { t } from '../lib/i18n';
 import { CategoryChip, StatusPill } from './ui';
 
 export interface RowContext {
@@ -43,7 +44,7 @@ export function ItemRow({ item, ctx, showCategory = true }: Props) {
     >
       <button
         type="button"
-        aria-label={done ? 'Mark as not done' : 'Mark as done'}
+        aria-label={done ? t('Mark as not done') : t('Mark as done')}
         onClick={(e) => {
           e.stopPropagation();
           ctx.onToggleDone(item);
@@ -66,15 +67,16 @@ export function ItemRow({ item, ctx, showCategory = true }: Props) {
       </div>
 
       <div className="flex shrink-0 items-center gap-3">
-        {item.priority === 3 && !done && <Flag size={13} className="text-warn" aria-label="High priority" />}
+        {item.priority === 3 && !done && <Flag size={13} className="text-warn" aria-label={t('High priority')} />}
+        {item.repeat_rule && !done && <Repeat size={12} className="text-muted" aria-label={t('Repeats')} />}
         {item.attachment_count > 0 && (
           <span className="inline-flex items-center gap-0.5 text-xs text-muted">
             <Paperclip size={12} />
             {item.attachment_count}
           </span>
         )}
-        {showCategory && <CategoryChip category={ctx.categoriesById.get(item.category_id)} />}
-        {due && <span className={`w-28 text-right text-xs tabular-nums ${dueColor}`}>{formatDue(item, now)}</span>}
+        {showCategory && <span className="inline-flex max-md:hidden"><CategoryChip category={ctx.categoriesById.get(item.category_id)} /></span>}
+        {due && <span className={`w-28 text-right text-xs tabular-nums max-md:w-auto max-md:max-w-24 ${dueColor}`}>{formatDue(item, now)}</span>}
       </div>
     </div>
   );

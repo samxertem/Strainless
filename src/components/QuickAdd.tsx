@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent, type RefObject } from 'react';
-import { Plus } from 'lucide-react';
+import { Paperclip, Plus } from 'lucide-react';
 import type { Category, NewItem } from '../lib/types';
+import { t } from '../lib/i18n';
+import { isMobile } from '../lib/platform';
 import { MOD } from './ui';
 
 interface Props {
@@ -11,9 +13,11 @@ interface Props {
   course: string | null;
   inputRef: RefObject<HTMLInputElement | null>;
   onAdd: (input: NewItem) => Promise<void>;
+  /** Smart upload, where it makes sense. */
+  onFiles?: () => void;
 }
 
-export function QuickAdd({ categories, preferredCategoryId, course, inputRef, onAdd }: Props) {
+export function QuickAdd({ categories, preferredCategoryId, course, inputRef, onAdd, onFiles }: Props) {
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [categoryId, setCategoryId] = useState<number | null>(preferredCategoryId);
@@ -37,15 +41,16 @@ export function QuickAdd({ categories, preferredCategoryId, course, inputRef, on
   return (
     <form
       onSubmit={submit}
-      className="mb-8 flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 shadow-sm focus-within:border-accent"
+      className="mb-8 flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 shadow-sm focus-within:border-accent max-md:flex-wrap"
     >
       <Plus size={16} className="shrink-0 text-muted" />
       <input
         ref={inputRef}
         value={title}
         onChange={(e) => setTitle(e.target.value)}
-        placeholder={`Add something… (${MOD}N)`}
-        className="min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none placeholder:text-muted/70"
+        enterKeyHint="done"
+        placeholder={isMobile ? t('Add something…') : t('Add something… ({key})', { key: `${MOD}N` })}
+        className="min-w-0 flex-1 max-md:basis-[calc(100%-2rem)] bg-transparent py-1 text-sm text-ink outline-none placeholder:text-muted/70"
       />
       <select
         value={chosen ?? ''}
@@ -60,10 +65,15 @@ export function QuickAdd({ categories, preferredCategoryId, course, inputRef, on
         type="date"
         value={date}
         onChange={(e) => setDate(e.target.value)}
-        title="Due date (optional)"
+        title={t('Due date (optional)')}
         className="rounded-md bg-surface-2 px-2 py-1 text-xs text-ink outline-none"
       />
-      <button type="submit" className="sr-only">Add</button>
+      {onFiles && (
+        <button type="button" onClick={onFiles} title={t('Add files')} className="shrink-0 rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-ink">
+          <Paperclip size={15} />
+        </button>
+      )}
+      <button type="submit" className="sr-only max-md:not-sr-only max-md:ml-auto max-md:rounded-md max-md:bg-accent max-md:px-3 max-md:py-1 max-md:text-xs max-md:font-medium max-md:text-surface">{t('Add')}</button>
     </form>
   );
 }

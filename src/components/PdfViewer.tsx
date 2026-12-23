@@ -3,8 +3,10 @@ import { Minus, Plus } from 'lucide-react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { PDF_ASSETS, pdfjs } from '../lib/pdfjs';
 import { useAnnotationHost } from './annotate/AnnotatedViewer';
-import { PageJump, useSegmentNav } from './PageJump';
+import { PageJump, pageMargin, useSegmentNav } from './PageJump';
 import { InkLayer } from './annotate/Ink';
+import { t } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 const MAX_FIT_WIDTH = 1000;
@@ -43,7 +45,7 @@ export function PdfViewer({ load, fileKey }: Props) {
         setAspect(first.height / first.width);
         setDoc(opened);
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(errorText(e));
       }
     })();
     return () => {
@@ -55,7 +57,7 @@ export function PdfViewer({ load, fileKey }: Props) {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setFitWidth(Math.min(el.clientWidth - 48, MAX_FIT_WIDTH)));
+    const observer = new ResizeObserver(() => setFitWidth(Math.min(el.clientWidth - pageMargin(), MAX_FIT_WIDTH)));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -68,9 +70,9 @@ export function PdfViewer({ load, fileKey }: Props) {
     <div className="relative h-full">
       <div ref={scroller} className="h-full overflow-auto py-6">
         {error ? (
-          <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">Couldn't display this PDF: {error}</p>
+          <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">{t("Couldn't display this PDF: {error}", { error })}</p>
         ) : !doc ? (
-          <p className="mt-20 text-center text-sm text-white/70">Loading…</p>
+          <p className="mt-20 text-center text-sm text-white/70">{t('Loading…')}</p>
         ) : (
           <div className="flex flex-col items-center gap-4" style={{ minWidth: pageWidth }}>
             {Array.from({ length: doc.numPages }, (_, i) => (
@@ -83,19 +85,19 @@ export function PdfViewer({ load, fileKey }: Props) {
       {doc && (
         <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-2 py-1 text-xs text-white shadow-lg">
           <button type="button" onClick={() => setZoomIndex((z) => Math.max(0, z - 1))} disabled={zoomIndex === 0}
-            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title="Zoom out">
+            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title={t('Zoom out')}>
             <Minus size={13} />
           </button>
           <button type="button" onClick={() => setZoomIndex(ZOOM_STEPS.indexOf(1))}
-            className="w-14 rounded-full py-1 tabular-nums hover:bg-white/15" title="Fit width">
+            className="w-14 rounded-full py-1 tabular-nums hover:bg-white/15" title={t('Fit width')}>
             {Math.round(zoom * 100)}%
           </button>
           <button type="button" onClick={() => setZoomIndex((z) => Math.min(ZOOM_STEPS.length - 1, z + 1))}
             disabled={zoomIndex === ZOOM_STEPS.length - 1}
-            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title="Zoom in">
+            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title={t('Zoom in')}>
             <Plus size={13} />
           </button>
-          <PageJump current={nav.current} total={doc.numPages} label="Page" onJump={nav.jumpTo} />
+          <PageJump current={nav.current} total={doc.numPages} label={t('Page')} onJump={nav.jumpTo} />
         </div>
       )}
     </div>

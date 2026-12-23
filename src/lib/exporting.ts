@@ -9,6 +9,7 @@ import { listCourseFiles, listCourseNotes, listCourseTaskFiles, listTopics } fro
 import { listDocuments } from './documents';
 import { folderPath, listFolders, subtreeIds } from './folders';
 import { DOCUMENTS_OWNER, type FileArea } from './files';
+import { t as tr, locale } from './i18n';
 
 /** One file in an export: `path` is folder names plus file name. Either a stored file or text. */
 export interface ExportEntry {
@@ -49,20 +50,20 @@ const TOPIC_MARK = { todo: '[ ]', studying: '[~]', done: '[x]' } as const;
 
 function topicsMarkdown(course: Course, topics: CourseTopic[]): string {
   const lines = [`# ${course.name}${course.title ? ` · ${course.title}` : ''}`, ''];
-  if (course.instructor) lines.push(`Instructor: ${course.instructor}`, '');
-  lines.push('## Topics', '', ...topics.map((t) => `- ${TOPIC_MARK[t.status]} ${t.title}`));
+  if (course.instructor) lines.push(tr('Instructor: {instructor}', { instructor: course.instructor }), '');
+  lines.push(`## ${tr('Topics')}`, '', ...topics.map((t) => `- ${TOPIC_MARK[t.status]} ${t.title}`));
   for (const t of topics.filter((x) => x.notes_md.trim())) lines.push('', `### ${t.title}`, '', t.notes_md.trim());
   return `${lines.join('\n')}\n`;
 }
 
 function itemMarkdown(item: Item): string {
-  const due = item.due_at ? (item.all_day ? item.due_at : new Date(item.due_at).toLocaleString('en-GB')) : null;
+  const due = item.due_at ? (item.all_day ? item.due_at : new Date(item.due_at).toLocaleString(locale)) : null;
   return [
     `# ${item.title}`,
     '',
-    item.course && `Course: ${item.course}`,
-    due && `Due: ${due}`,
-    `Status: ${STATUS_LABELS[item.status]}`,
+    item.course && tr('Course: {course}', { course: item.course }),
+    due && tr('Due: {due}', { due }),
+    tr('Status: {n}', { n: STATUS_LABELS[item.status] }),
     item.notes_md.trim() && `\n${item.notes_md.trim()}`,
   ].filter(Boolean).join('\n') + '\n';
 }
@@ -81,7 +82,7 @@ export async function courseExport(course: Course, onlyFolderId: number | null =
       'SELECT id, stored_name FROM course_files WHERE course_id = $1 AND hidden = 1', [course.id],
     ),
   ]);
-  const entries = folderEntries(files, folders, null, 'courses', course.id, ['Library']);
+  const entries = folderEntries(files, folders, null, 'courses', course.id, [tr('Library')]);
   if (topics.length) entries.push({ path: ['Topics.md'], text: topicsMarkdown(course, topics) });
 
   // Notes point at their pasted images by id; in the export they point at Notes/images/<file>.
@@ -94,16 +95,16 @@ export async function courseExport(course: Course, onlyFolderId: number | null =
       used.add(Number(id));
       return `(images/${encodeURI(name)})`;
     });
-    entries.push({ path: ['Notes', `${note.title.trim() || 'Untitled note'}.md`], text: body });
+    entries.push({ path: [tr('Notes'), `${note.title.trim() || tr('Untitled note')}.md`], text: body });
   }
-  for (const id of used) entries.push({ path: ['Notes', 'images', images.get(id)!], area: 'courses', owner_id: course.id, stored_name: images.get(id)! });
+  for (const id of used) entries.push({ path: [tr('Notes'), 'images', images.get(id)!], area: 'courses', owner_id: course.id, stored_name: images.get(id)! });
 
   // Files attached to the course's tasks, one folder per task.
   const byItem = new Map<number, typeof taskFiles>();
   for (const f of taskFiles) byItem.set(f.item_id, [...(byItem.get(f.item_id) ?? []), f]);
   for (const [itemId, list] of byItem) {
     const itemFolders = await listFolders({ kind: 'item', id: itemId });
-    entries.push(...folderEntries(list, itemFolders, null, 'attachments', itemId, ['Tasks', list[0].item_title]));
+    entries.push(...folderEntries(list, itemFolders, null, 'attachments', itemId, [tr('Tasks'), list[0].item_title]));
   }
   return entries;
 }
@@ -128,3 +129,7 @@ export async function documentsExport(folderId: number | null): Promise<ExportEn
 /** Writes `<dest>/<name>/…` (or `<name> (2)` if taken) and opens it. Returns the new folder's path. */
 export const exportAsFolder = (dest: string, name: string, entries: ExportEntry[]) =>
   invoke<string>('export_folder', { dest, name, entries });
+
+/** The same as one zip file, at a place picked in a save dialog. */
+export const exportAsZip = (dest: string, name: string, entries: ExportEntry[]) =>
+  invoke<void>('export_zip', { dest, name, entries });

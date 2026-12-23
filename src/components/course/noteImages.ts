@@ -17,7 +17,8 @@ export function courseNoteImages(courseId: number): ImageSupport {
       const paths = Array.isArray(picked) ? picked : [picked];
       const lines: string[] = [];
       for (const p of paths) {
-        const name = p.split(/[\\/]/).pop() ?? 'image';
+        // On a phone the picker gives an address like content://…/42, which says nothing about the picture.
+        const name = p.includes('://') ? 'image' : (p.split(/[\\/]/).pop() ?? 'image');
         lines.push(`![${name}](${courseImageRef(await addNoteImageFromPath(courseId, p))})`);
       }
       return lines.join('\n');

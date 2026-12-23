@@ -7,11 +7,14 @@ import * as db from '../lib/db';
 import * as folderDb from '../lib/folders';
 import { itemExport } from '../lib/exporting';
 import { attachmentPreview, DOCUMENTS_OWNER } from '../lib/files';
+import { isMobile } from '../lib/platform';
 import { Preview, previewKind } from './Preview';
 import { FileIcon } from './FileIcon';
 import { FolderSelect, NameInput, confirmDeleteFolder, folderCounts } from './folders/FolderParts';
 import { DocumentPicker } from './folders/DocumentPicker';
 import { exportWithNotice, importWithNotice, pickPaths } from './folders/transfer';
+import { t } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 interface Props {
   item: Item;
@@ -41,7 +44,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
       setFiles(f);
       setFolders(fo);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }, [itemId, place]);
 
@@ -55,7 +58,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
     try {
       await op();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
       await load();
@@ -64,7 +67,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
   };
 
   const add = async (what: 'files' | 'folder', folderId: number | null = null) => {
-    const paths = await pickPaths(what, what === 'files' ? 'Attach files' : 'Attach folders');
+    const paths = await pickPaths(what, what === 'files' ? t('Attach files') : t('Attach folders'));
     if (paths.length) await withRefresh(() => importWithNotice(place, paths, { folderId }));
   };
 
@@ -78,8 +81,8 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
   };
 
   const remove = async (att: Attachment) => {
-    const ok = await ask(`Remove "${att.original_name}" from this item? The stored copy will be deleted.`, {
-      title: 'Remove attachment',
+    const ok = await ask(t('Remove "{original_name}" from this item? The stored copy will be deleted.', { original_name: att.original_name }), {
+      title: t('Remove attachment'),
       kind: 'warning',
     });
     if (ok) await withRefresh(() => db.removeAttachment(att));
@@ -102,7 +105,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
   }, [files, folders, folderOf]);
   const previewFiles = useMemo(() => ordered.map(attachmentPreview), [ordered]);
 
-  const openExternally = (att: Attachment) => attachmentPreview(att).openExternally().catch((e) => setError(String(e)));
+  const openExternally = (att: Attachment) => attachmentPreview(att).openExternally().catch((e) => setError(errorText(e)));
   const canPreview = (att: Attachment) => previewKind({ name: att.original_name, mime: att.mime }) !== null;
   const activate = (att: Attachment) => {
     const index = ordered.indexOf(att);
@@ -116,23 +119,23 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
       <li key={`f${att.id}`} className="group flex items-center gap-2.5 py-2 pr-3 hover:bg-surface-2" style={{ paddingLeft: 12 + depth * 18 }}>
         <FileIcon name={att.original_name} tinted className="shrink-0" />
         <button type="button" onClick={() => activate(att)}
-          title={previewable ? 'Preview' : 'Open with default app'}
+          title={previewable ? t('Preview') : t('Open with default app')}
           className="min-w-0 flex-1 truncate text-left text-[13px] text-ink hover:underline">
           {att.original_name}
         </button>
-        <span className="shrink-0 text-xs text-muted tabular-nums">{formatBytes(att.size)}</span>
+        <span className="shrink-0 text-xs text-muted tabular-nums max-md:hidden">{formatBytes(att.size)}</span>
         <div className="flex shrink-0 opacity-0 group-hover:opacity-100">
           {previewable && (
-            <button type="button" onClick={() => setPreviewIndex(ordered.indexOf(att))} title="Preview"
-              className="rounded p-1 text-muted hover:text-ink"><Eye size={13} /></button>
+            <button type="button" onClick={() => setPreviewIndex(ordered.indexOf(att))} title={t('Preview')}
+              className="rounded p-1 text-muted hover:text-ink max-md:hidden"><Eye size={13} /></button>
           )}
           {folders.length > 0 && (
             <FolderSelect folders={folders} value={folderOf(att)} rootLabel="Not in a folder"
               onChange={(id) => void withRefresh(() => folderDb.setFileFolder(place, att.id, id))} />
           )}
-          <button type="button" onClick={() => openExternally(att)} title="Open with default app"
+          <button type="button" onClick={() => openExternally(att)} title={t('Open with default app')}
             className="rounded p-1 text-muted hover:text-ink"><ExternalLink size={13} /></button>
-          <button type="button" onClick={() => remove(att)} title="Remove"
+          <button type="button" onClick={() => remove(att)} title={t('Remove')}
             className="rounded p-1 text-muted hover:text-danger"><Trash2 size={13} /></button>
         </div>
       </li>
@@ -167,17 +170,17 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
           </button>
           <span className="shrink-0 text-xs text-muted tabular-nums">{n > 0 ? n : ''}</span>
           <div className="flex shrink-0 opacity-0 group-hover:opacity-100">
-            <button type="button" title="Attach files here" onClick={() => void add('files', f.id)}
+            <button type="button" title={t('Attach files here')} onClick={() => void add('files', f.id)}
               className="rounded p-1 text-muted hover:text-ink"><Paperclip size={13} /></button>
-            <button type="button" title="Rename" onClick={() => setEditingId(f.id)}
+            <button type="button" title={t('Rename')} onClick={() => setEditingId(f.id)}
               className="rounded p-1 text-muted hover:text-ink"><Pencil size={13} /></button>
-            <FolderSelect folders={folders} value={f.parent_id} rootLabel="Top level" title="Move folder"
+            <FolderSelect folders={folders} value={f.parent_id} rootLabel="Top level" title={t('Move folder')}
               exclude={folderDb.subtreeIds(folders, f.id)}
               onChange={(parent) => void withRefresh(() => folderDb.moveFolder(folders, f.id, parent))} />
-            <button type="button" title="Export as a folder on your computer"
-              onClick={() => void exportWithNotice(f.name, () => itemExport(item, f.id)).catch((e) => setError(String(e)))}
+            <button type="button" title={t('Export as a folder on your computer')}
+              onClick={() => void exportWithNotice(f.name, () => itemExport(item, f.id)).catch((e) => setError(errorText(e)))}
               className="rounded p-1 text-muted hover:text-ink"><Download size={13} /></button>
-            <button type="button" title="Delete folder" className="rounded p-1 text-muted hover:text-danger"
+            <button type="button" title={t('Delete folder')} className="rounded p-1 text-muted hover:text-danger"
               onClick={async () => {
                 if (await confirmDeleteFolder(place, f)) void withRefresh(() => folderDb.deleteFolder(place, f.id));
               }}><Trash2 size={13} /></button>
@@ -191,7 +194,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
         row,
         ...folderRows(f.id, depth + 1),
         ...inside.map((a) => fileRow(a, depth + 1)),
-        ...(empty ? [<li key={`e${f.id}`} className="py-1.5 text-xs text-muted" style={{ paddingLeft: 30 + (depth + 1) * 18 }}>Empty. Drop files onto the folder.</li>] : []),
+        ...(empty ? [<li key={`e${f.id}`} className="py-1.5 text-xs text-muted" style={{ paddingLeft: 30 + (depth + 1) * 18 }}>{isMobile ? t('Empty.') : t('Empty. Drop files onto the folder.')}</li>] : []),
       ];
     });
 
@@ -201,22 +204,24 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
     <div>
       <div className="mb-2 flex items-center justify-between">
         <div className="text-[11px] font-medium tracking-wide text-muted uppercase">
-          Attachments {files.length > 0 && <span className="normal-case">· {files.length}</span>}
+          {t('Attachments')} {files.length > 0 && <span className="normal-case">· {files.length}</span>}
         </div>
         <div className="flex items-center gap-0.5">
-          <button type="button" title="New folder" disabled={busy} className={iconButton}
-            onClick={() => void withRefresh(async () => setEditingId(await folderDb.createFolder(place, null, 'New folder')))}>
+          <button type="button" title={t('New folder')} disabled={busy} className={iconButton}
+            onClick={() => void withRefresh(async () => setEditingId(await folderDb.createFolder(place, null, t('New folder'))))}>
             <FolderPlus size={13} />
           </button>
-          <button type="button" title="Attach a whole folder" disabled={busy} className={iconButton} onClick={() => void add('folder')}>
-            <FolderUp size={13} />
-          </button>
-          <button type="button" title="Attach from Documents (CV, transcripts…)" disabled={busy} className={iconButton} onClick={() => setPickingDocs(true)}>
+          {!isMobile && (
+            <button type="button" title={t('Attach a whole folder')} disabled={busy} className={iconButton} onClick={() => void add('folder')}>
+              <FolderUp size={13} />
+            </button>
+          )}
+          <button type="button" title={t('Attach from Documents (CV, transcripts…)')} disabled={busy} className={iconButton} onClick={() => setPickingDocs(true)}>
             <Folders size={13} />
           </button>
           <button type="button" onClick={() => void add('files')} disabled={busy}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-accent hover:bg-accent-soft disabled:opacity-50">
-            <Paperclip size={12} /> {busy ? 'Copying…' : 'Attach files'}
+            <Paperclip size={12} /> {busy ? t('Copying…') : t('Attach files')}
           </button>
         </div>
       </div>
@@ -228,7 +233,7 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
         </ul>
       ) : (
         <p className="rounded-lg border border-dashed border-line px-4 py-4 text-center text-xs text-muted">
-          Drop files or folders here, or use Attach files. PDFs, photos, slides, anything.
+          {isMobile ? t('PDFs, photos, slides, anything.') : t('Drop files or folders here, or use Attach files. PDFs, photos, slides, anything.')}
         </p>
       )}
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
@@ -244,6 +249,6 @@ export function Attachments({ item, refreshKey, dropKey, onChanged }: Props) {
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n < 1024 ** 2) return t('{n} KB', { n: (n / 1024).toFixed(0) });
+  return t('{n} MB', { n: (n / 1024 ** 2).toFixed(1) });
 }

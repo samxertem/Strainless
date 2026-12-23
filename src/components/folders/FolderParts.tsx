@@ -5,6 +5,7 @@ import type { Folder, FolderPlace } from '../../lib/types';
 import * as folderDb from '../../lib/folders';
 import { fileType, type PreviewFile } from '../../lib/files';
 import { FileIcon, TYPE_TINT } from '../FileIcon';
+import { t, tn } from '../../lib/i18n';
 
 /** Files per folder, counting what's in subfolders too. */
 export function folderCounts(folders: Folder[], fileFolderIds: (number | null)[]): Map<number, number> {
@@ -42,7 +43,7 @@ export function Breadcrumb({ rootLabel, folders, currentId, onOpen }: {
 }
 
 /** A hidden <select> over an icon: pick where a file or folder should go. */
-export function FolderSelect({ folders, value, onChange, exclude, rootLabel, title = 'Move to folder' }: {
+export function FolderSelect({ folders, value, onChange, exclude, rootLabel, title = t('Move to folder') }: {
   folders: Folder[]; value: number | null; onChange: (id: number | null) => void;
   exclude?: Set<number>; rootLabel: string; title?: string;
 }) {
@@ -80,8 +81,8 @@ export function NameInput({ initial, onDone }: { initial: string; onDone: (name:
 export async function confirmDeleteFolder(place: FolderPlace, folder: Folder): Promise<boolean> {
   const n = await folderDb.countFolderFiles(place, folder.id);
   if (n === 0) return true;
-  return ask(`Delete the folder “${folder.name}” and the ${n} file${n === 1 ? '' : 's'} in it? Their highlights and drawings go too.`, {
-    title: 'Delete folder', kind: 'warning',
+  return ask(tn(n, 'Delete the folder “{name}” and the file in it? Its highlights and drawings go too.', 'Delete the folder “{name}” and the {n} files in it? Their highlights and drawings go too.', { name: folder.name }), {
+    title: t('Delete folder'), kind: 'warning',
   });
 }
 
@@ -107,7 +108,7 @@ export function FolderGrid(p: GridProps) {
   const children = folderDb.childrenOf(p.folders, p.parentId);
   if (children.length === 0) return null;
   return (
-    <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+    <div className="mb-5 grid grid-cols-2 gap-3 max-md:grid-cols-1 md:grid-cols-3 xl:grid-cols-4">
       {children.map((f) => {
         const n = p.counts.get(f.id) ?? 0;
         const subfolders = p.folders.filter((x) => x.parent_id === f.id).length;
@@ -116,7 +117,7 @@ export function FolderGrid(p: GridProps) {
             className={`group relative flex items-center gap-3 rounded-xl border bg-surface px-3 py-3 shadow-sm transition-colors hover:border-accent/50 ${
               p.isDropTarget(f) ? 'border-accent bg-accent-soft/60' : 'border-line'
             }`}>
-            <button type="button" onClick={() => p.editingId !== f.id && p.onOpen(f.id)} className="absolute inset-0 rounded-xl" aria-label={`Open ${f.name}`} />
+            <button type="button" onClick={() => p.editingId !== f.id && p.onOpen(f.id)} className="absolute inset-0 rounded-xl" aria-label={t('Open {name}', { name: f.name })} />
             <FolderIcon size={22} strokeWidth={1.6} className="pointer-events-none relative shrink-0 fill-accent-soft text-accent" />
             <div className="pointer-events-none relative min-w-0 flex-1">
               {p.editingId === f.id ? (
@@ -130,17 +131,17 @@ export function FolderGrid(p: GridProps) {
                 <div className="truncate text-[13px] font-medium text-ink">{f.name}</div>
               )}
               <div className="mt-0.5 text-[11px] text-muted">
-                {n === 0 && subfolders === 0 ? 'Empty' : [n > 0 && `${n} file${n === 1 ? '' : 's'}`, subfolders > 0 && `${subfolders} folder${subfolders === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+                {n === 0 && subfolders === 0 ? t('Empty') : [n > 0 && tn(n, '1 file', '{n} files'), subfolders > 0 && tn(subfolders, '1 folder', '{n} folders')].filter(Boolean).join(' · ')}
               </div>
             </div>
-            <div className="absolute top-1/2 right-2 flex -translate-y-1/2 gap-0.5 rounded-lg bg-surface/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-              <button type="button" title="Rename" onClick={() => p.onEditing(f.id)} className="rounded p-1 text-muted hover:text-ink"><Pencil size={13} /></button>
-              <FolderSelect folders={p.folders} value={f.parent_id} rootLabel={p.rootLabel} title="Move folder"
+            <div className="absolute top-1/2 right-2 flex -translate-y-1/2 gap-0.5 rounded-lg bg-surface/95 p-0.5 opacity-0 shadow-sm max-md:relative max-md:top-auto max-md:right-auto max-md:translate-y-0 max-md:shadow-none transition-opacity group-hover:opacity-100">
+              <button type="button" title={t('Rename')} onClick={() => p.onEditing(f.id)} className="rounded p-1 text-muted hover:text-ink"><Pencil size={13} /></button>
+              <FolderSelect folders={p.folders} value={f.parent_id} rootLabel={p.rootLabel} title={t('Move folder')}
                 exclude={folderDb.subtreeIds(p.folders, f.id)}
                 onChange={(parent) => void p.act(() => folderDb.moveFolder(p.folders, f.id, parent))} />
-              <button type="button" title="Export as a folder on your computer" onClick={() => p.onExport(f)}
+              <button type="button" title={t('Export as a folder on your computer')} onClick={() => p.onExport(f)}
                 className="rounded p-1 text-muted hover:text-ink"><Download size={13} /></button>
-              <button type="button" title="Delete folder" className="rounded p-1 text-muted hover:text-danger"
+              <button type="button" title={t('Delete folder')} className="rounded p-1 text-muted hover:text-danger"
                 onClick={async () => {
                   if (await confirmDeleteFolder(p.place, f)) void p.act(() => folderDb.deleteFolder(p.place, f.id));
                 }}><Trash2 size={13} /></button>

@@ -1,5 +1,6 @@
-import type { Category, Course, CourseSession, Item } from './types';
+import type { AcademicEvent, Category, Course, CourseSession, ExtraClass, Item } from './types';
 import { SESSION_KIND_LABELS } from './types';
+import { classesBetween, isDayOff } from './courses';
 import { addDays, effectiveDue, startOfDay, toDateInput } from './dates';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -45,7 +46,7 @@ export function buildIcs(
   items: Item[],
   categoriesById: Map<number, Category>,
   now = new Date(),
-  timetable: { courses: Course[]; sessions: CourseSession[] } = { courses: [], sessions: [] },
+  timetable: { courses: Course[]; sessions: CourseSession[]; events?: AcademicEvent[]; extras?: ExtraClass[] } = { courses: [], sessions: [] },
 ): string {
   const lines = [
     'BEGIN:VCALENDAR',
@@ -78,6 +79,7 @@ export function buildIcs(
 
   // Weekly classes as repeating events. "Floating" local times (no Z): a 09:30 lecture
   // stays at 09:30 on whatever device imports it.
+  const plan = { events: timetable.events ?? [], extras: timetable.extras ?? [] };
   const coursesById = new Map(timetable.courses.map((c) => [c.id, c]));
   const local = (day: string, hhmm: string) => `${day.replace(/-/g, '')}T${hhmm.replace(':', '')}00`;
   for (const s of timetable.sessions) {
@@ -97,9 +99,35 @@ export function buildIcs(
       course.term_end ? `RRULE:FREQ=WEEKLY;UNTIL=${course.term_end.replace(/-/g, '')}T235959` : 'RRULE:FREQ=WEEKLY;COUNT=16',
       `SUMMARY:${escapeText(`${course.name} ${SESSION_KIND_LABELS[s.kind]}`)}`,
     );
+    // Days off are left out of the series.
+    const last = course.term_end ?? toDateInput(addDays(first, 15 * 7));
+    for (let day = first; toDateInput(day) <= last; day = addDays(day, 7)) {
+      if (isDayOff(toDateInput(day), s.start_time, plan.events)) lines.push(`EXDATE:${local(toDateInput(day), s.start_time)}`);
+    }
     if (s.location) lines.push(`LOCATION:${escapeText(s.location)}`);
     if (course.title) lines.push(`DESCRIPTION:${escapeText(course.title)}`);
     lines.push('END:VEVENT');
+  }
+
+  // Make-up classes happen once.
+  if (plan.events.length || plan.extras.length) {
+    const makeups = classesBetween(timetable.sessions, timetable.courses, now, addDays(now, 200), plan).filter((c) => c.makeup);
+    for (const c of makeups) {
+      lines.push(
+        'BEGIN:VEVENT', `UID:strainless-makeup-${c.course.id}-${c.day}-${c.session.start_time.replace(':', '')}@strainless.app`, `DTSTAMP:${utcStamp(now)}`,
+        `DTSTART:${local(c.day, c.session.start_time)}`, `DTEND:${local(c.day, c.session.end_time)}`,
+        `SUMMARY:${escapeText(`${c.course.name} ${SESSION_KIND_LABELS[c.session.kind]}`)}`,
+      );
+      if (c.session.location) lines.push(`LOCATION:${escapeText(c.session.location)}`);
+      lines.push('END:VEVENT');
+    }
+  }
+  for (const e of plan.events) {
+    lines.push(
+      'BEGIN:VEVENT', `UID:strainless-event-${e.id}@strainless.app`, `DTSTAMP:${utcStamp(now)}`,
+      `DTSTART;VALUE=DATE:${dateStamp(new Date(`${e.start_day}T00:00`))}`, `DTEND;VALUE=DATE:${dateStamp(addDays(new Date(`${e.end_day}T00:00`), 1))}`,
+      `SUMMARY:${escapeText(e.title)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT',
+    );
   }
 
   lines.push('END:VCALENDAR');

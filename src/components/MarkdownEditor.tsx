@@ -4,7 +4,10 @@ import { Bold, Code, CodeXml, Heading2, ImagePlus, Italic, Link, List, ListCheck
 import { COURSE_IMAGE_PREFIX, renderMarkdown } from '../lib/markdown';
 import { fileUrl } from '../lib/files';
 import { getCourseFile } from '../lib/courses';
+import { isMobile } from '../lib/platform';
 import { Segmented } from './ui';
+import { t } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 export interface ImageSupport {
   /** Stores a pasted/picked image and returns the markdown that shows it. */
@@ -70,7 +73,7 @@ export function MarkdownEditor({ value, onChange, placeholder, images, minHeight
       const md = await op();
       if (md) insert(md);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -106,22 +109,22 @@ export function MarkdownEditor({ value, onChange, placeholder, images, minHeight
         {label && <div className="mr-2 text-[11px] font-medium tracking-wide text-muted uppercase">{label}</div>}
         {mode === 'edit' && (
           <div className="flex flex-wrap items-center">
-            <button type="button" className={tool} title="Bold (Ctrl+B)" onClick={() => apply('**', '**', 'bold')}><Bold size={14} /></button>
-            <button type="button" className={tool} title="Italic (Ctrl+I)" onClick={() => apply('_', '_', 'italic')}><Italic size={14} /></button>
-            <button type="button" className={tool} title="Heading" onClick={() => linePrefix('## ')}><Heading2 size={14} /></button>
-            <button type="button" className={tool} title="List" onClick={() => linePrefix('- ')}><List size={14} /></button>
-            <button type="button" className={tool} title="Checklist" onClick={() => linePrefix('- [ ] ')}><ListChecks size={14} /></button>
-            <button type="button" className={tool} title="Inline code" onClick={() => apply('`', '`', 'code')}><Code size={14} /></button>
-            <button type="button" className={tool} title="Code block" onClick={() => apply('\n```python\n', '\n```\n', 'print("hello")')}><CodeXml size={14} /></button>
-            <button type="button" className={tool} title="Link" onClick={() => apply('[', '](https://)', 'link text')}><Link size={14} /></button>
+            <button type="button" className={tool} title={t('Bold (Ctrl+B)')} onClick={() => apply('**', '**', 'bold')}><Bold size={14} /></button>
+            <button type="button" className={tool} title={t('Italic (Ctrl+I)')} onClick={() => apply('_', '_', 'italic')}><Italic size={14} /></button>
+            <button type="button" className={tool} title={t('Heading')} onClick={() => linePrefix('## ')}><Heading2 size={14} /></button>
+            <button type="button" className={tool} title={t('List')} onClick={() => linePrefix('- ')}><List size={14} /></button>
+            <button type="button" className={tool} title={t('Checklist')} onClick={() => linePrefix('- [ ] ')}><ListChecks size={14} /></button>
+            <button type="button" className={tool} title={t('Inline code')} onClick={() => apply('`', '`', 'code')}><Code size={14} /></button>
+            <button type="button" className={tool} title={t('Code block')} onClick={() => apply('\n```python\n', '\n```\n', 'print("hello")')}><CodeXml size={14} /></button>
+            <button type="button" className={tool} title={t('Link')} onClick={() => apply('[', '](https://)', 'link text')}><Link size={14} /></button>
             {images && (
-              <button type="button" className={tool} title="Insert image (or paste a screenshot)" disabled={busy}
+              <button type="button" className={tool} title={t('Insert image (or paste a screenshot)')} disabled={busy}
                 onClick={() => void withImage(images.pick)}><ImagePlus size={14} /></button>
             )}
           </div>
         )}
         <div className="ml-auto">
-          <Segmented options={[{ value: 'edit', label: 'Edit' }, { value: 'preview', label: 'Preview' }]} value={mode} onChange={setMode} />
+          <Segmented options={[{ value: 'edit', label: t('Edit') }, { value: 'preview', label: t('Preview') }]} value={mode} onChange={setMode} />
         </div>
       </div>
 
@@ -132,7 +135,7 @@ export function MarkdownEditor({ value, onChange, placeholder, images, minHeight
           onChange={(e) => onChange(e.target.value)}
           onPaste={onPaste}
           onKeyDown={onKeyDown}
-          placeholder={placeholder ?? 'Markdown works: **bold**, - lists, ```code blocks```, [links](https://…)'}
+          placeholder={placeholder ?? t('Markdown works: **bold**, - lists, ```code blocks```, [links](https://…)')}
           style={{ minHeight }}
           className="field-sizing-content w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 font-mono text-[13px] leading-relaxed text-ink outline-none placeholder:text-muted/70 focus:border-accent"
         />
@@ -141,12 +144,12 @@ export function MarkdownEditor({ value, onChange, placeholder, images, minHeight
       ) : (
         <button type="button" onClick={() => setMode('edit')}
           className="w-full rounded-lg border border-dashed border-line px-4 py-6 text-sm text-muted hover:text-ink">
-          Nothing written yet. Click to write.
+          {t('Nothing written yet. Tap here to write.')}
         </button>
       )}
-      {busy && <p className="mt-1 text-xs text-muted">Saving image…</p>}
+      {busy && <p className="mt-1 text-xs text-muted">{t('Saving image…')}</p>}
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
-      {images && mode === 'edit' && <p className="mt-1 text-[11px] text-muted">Tip: paste a screenshot straight in with Ctrl+V.</p>}
+      {images && mode === 'edit' && !isMobile && <p className="mt-1 text-[11px] text-muted">{t('Tip: paste a screenshot straight in with Ctrl+V.')}</p>}
     </div>
   );
 }
@@ -163,7 +166,7 @@ export function MarkdownPreview({ source, onDoubleClick }: { source: string; onD
     for (const pre of root.querySelectorAll('pre')) {
       const button = document.createElement('button');
       button.className = 'code-copy';
-      button.textContent = 'Copy';
+      button.textContent = t('Copy');
       button.type = 'button';
       button.dataset.copy = '1';
       pre.appendChild(button);
@@ -188,8 +191,8 @@ export function MarkdownPreview({ source, onDoubleClick }: { source: string; onD
     if (copyButton) {
       const code = copyButton.parentElement?.querySelector('code')?.textContent ?? '';
       void navigator.clipboard.writeText(code).then(() => {
-        copyButton.textContent = 'Copied';
-        setTimeout(() => (copyButton.textContent = 'Copy'), 1200);
+        copyButton.textContent = t('Copied');
+        setTimeout(() => (copyButton.textContent = t('Copy')), 1200);
       });
       return;
     }

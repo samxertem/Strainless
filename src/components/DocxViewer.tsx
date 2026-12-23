@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { renderAsync, type Options } from 'docx-preview';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { HIGHLIGHT_CSS } from '../lib/annotations';
 import { useAnnotationHost } from './annotate/AnnotatedViewer';
+import { t, tn } from '../lib/i18n';
+import { pageMargin } from './PageJump';
+import { errorText } from '../lib/errors';
 
 interface Props {
   /** Loads the file's bytes. */
@@ -33,8 +36,8 @@ const OPTIONS: Partial<Options> = {
 // keeps text selectable, and styles highlights (page stylesheets don't reach into shadow roots).
 const SHADOW_CSS = `
   :host { display: block; user-select: text; }
-  .docx-wrapper { background: transparent !important; padding: 24px 0 8px !important; }
-  .docx-wrapper > section.docx { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35) !important; margin-bottom: 24px !important; }
+  .docx-wrapper { background: transparent !important; padding: 24px 0 8px !important; display: block !important; width: max-content; min-width: 100%; box-sizing: border-box; }
+  .docx-wrapper > section.docx { box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35) !important; margin: 0 auto 24px !important; }
   a { cursor: pointer; }
   ${HIGHLIGHT_CSS}
 `;
@@ -82,12 +85,11 @@ export function DocxViewer({ load, fileKey }: Props) {
         const sections = content.querySelectorAll<HTMLElement>('section.docx');
         sections.forEach((s, i) => (s.dataset.annoSegment = String(i))); // each page is a highlight segment
         setPages(sections.length);
-        if (sections[0]) setPageWidth(sections[0].offsetWidth);
         setStatus('ready');
         annotations?.layoutChanged();
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         setStatus('error');
       }
     })();
@@ -116,17 +118,25 @@ export function DocxViewer({ load, fileKey }: Props) {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setAvailable(el.clientWidth - 48));
+    const observer = new ResizeObserver(() => setAvailable(el.clientWidth - pageMargin()));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  // Measured once it's on screen (hidden elements have no width), at normal size.
+  useLayoutEffect(() => {
+    const page = body.current?.querySelector<HTMLElement>('section.docx');
+    if (status !== 'ready' || !page) return;
+    body.current!.style.zoom = '1';
+    setPageWidth(page.offsetWidth || 816);
+  }, [status]);
 
   // "Fit" shrinks wide pages to the window but never blows small ones up.
   const effectiveZoom = zoom === 'fit' ? Math.min(1, available > 0 ? available / pageWidth : 1) : zoom;
   useEffect(() => {
     if (body.current) body.current.style.zoom = String(effectiveZoom);
     annotations?.layoutChanged(); // highlight rectangles move with the zoom
-  }, [effectiveZoom, status, annotations]);
+  }, [effectiveZoom, pageWidth, status, annotations]);
 
   const stepZoom = (delta: number) => {
     const current = ZOOM_STEPS.reduce((best, z) => (Math.abs(z - effectiveZoom) < Math.abs(best - effectiveZoom) ? z : best));
@@ -137,10 +147,10 @@ export function DocxViewer({ load, fileKey }: Props) {
   return (
     <div className="relative h-full">
       <div ref={scroller} className="h-full overflow-auto">
-        {status === 'loading' && <p className="mt-20 text-center text-sm text-white/70">Opening document…</p>}
+        {status === 'loading' && <p className="mt-20 text-center text-sm text-white/70">{t('Opening document…')}</p>}
         {status === 'error' && (
           <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">
-            Couldn't display this document: {error}
+            {t("Couldn't display this document: {error}", { error })}
           </p>
         )}
         <div ref={host} className={status === 'ready' ? '' : 'hidden'} />
@@ -148,17 +158,17 @@ export function DocxViewer({ load, fileKey }: Props) {
 
       {status === 'ready' && (
         <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-2 py-1 text-xs text-white shadow-lg">
-          <button type="button" onClick={() => stepZoom(-1)} className="rounded-full p-1.5 hover:bg-white/15" title="Zoom out">
+          <button type="button" onClick={() => stepZoom(-1)} className="rounded-full p-1.5 hover:bg-white/15" title={t('Zoom out')}>
             <Minus size={13} />
           </button>
           <button type="button" onClick={() => setZoom('fit')} className="w-14 rounded-full py-1 tabular-nums hover:bg-white/15"
-            title="Fit to window">
+            title={t('Fit to window')}>
             {Math.round(effectiveZoom * 100)}%
           </button>
-          <button type="button" onClick={() => stepZoom(1)} className="rounded-full p-1.5 hover:bg-white/15" title="Zoom in">
+          <button type="button" onClick={() => stepZoom(1)} className="rounded-full p-1.5 hover:bg-white/15" title={t('Zoom in')}>
             <Plus size={13} />
           </button>
-          {pages > 0 && <span className="border-l border-white/20 pr-2 pl-3 text-white/70">{pages} {pages === 1 ? 'page' : 'pages'}</span>}
+          {pages > 0 && <span className="border-l border-white/20 pr-2 pl-3 whitespace-nowrap text-white/70">{tn(pages, '1 page', '{n} pages')}</span>}
         </div>
       )}
     </div>

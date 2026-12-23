@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Minus, Plus } from 'lucide-react';
 import { readPptx, type Deck, type Paragraph, type ShapeModel, type TextBody } from '../lib/pptx';
 import { useAnnotationHost } from './annotate/AnnotatedViewer';
-import { PageJump, useSegmentNav } from './PageJump';
+import { PageJump, pageMargin, useSegmentNav } from './PageJump';
 import { InkLayer } from './annotate/Ink';
+import { t as tr } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 interface Props {
   load: () => Promise<ArrayBuffer>;
@@ -37,7 +39,7 @@ export function SlidesViewer({ load, fileKey }: Props) {
         if (cancelled) loaded.urls.forEach((u) => URL.revokeObjectURL(u));
         else setDeck(loaded);
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(errorText(e));
       }
     })();
     return () => {
@@ -49,7 +51,7 @@ export function SlidesViewer({ load, fileKey }: Props) {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setFitWidth(Math.min(el.clientWidth - 48, MAX_FIT_WIDTH)));
+    const observer = new ResizeObserver(() => setFitWidth(Math.min(el.clientWidth - pageMargin(), MAX_FIT_WIDTH)));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -63,13 +65,13 @@ export function SlidesViewer({ load, fileKey }: Props) {
   return (
     <div className="relative h-full">
       <div ref={scroller} className="h-full overflow-auto py-6">
-        {error && <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">Couldn't display these slides: {error}</p>}
-        {!deck && !error && <p className="mt-20 text-center text-sm text-white/70">Opening slides…</p>}
+        {error && <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">{tr("Couldn't display these slides: {error}", { error })}</p>}
+        {!deck && !error && <p className="mt-20 text-center text-sm text-white/70">{tr('Opening slides…')}</p>}
         {deck && width > 0 && (
           <div className="flex flex-col items-center gap-6" style={{ minWidth: width }}>
             {deck.slides.map((slide, i) => (
               <div key={i} style={{ width }}>
-                <div className="mb-1.5 text-xs text-white/50">Slide {i + 1}</div>
+                <div className="mb-1.5 text-xs text-white/50">{tr('Slide {n}', { n: i + 1 })}</div>
                 <div className="relative overflow-hidden rounded-sm shadow-xl" style={{ width, height: (width * deck.height) / deck.width }}>
                   <div
                     data-anno-segment={i}
@@ -90,15 +92,15 @@ export function SlidesViewer({ load, fileKey }: Props) {
       {deck && (
         <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/70 px-2 py-1 text-xs text-white shadow-lg">
           <button type="button" onClick={() => setZoomIndex((z) => Math.max(0, z - 1))} disabled={zoomIndex === 0}
-            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title="Zoom out"><Minus size={13} /></button>
+            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title={tr('Zoom out')}><Minus size={13} /></button>
           <button type="button" onClick={() => setZoomIndex(ZOOM_STEPS.indexOf(1))}
-            className="w-14 rounded-full py-1 tabular-nums hover:bg-white/15" title="Fit width">
+            className="w-14 rounded-full py-1 tabular-nums hover:bg-white/15" title={tr('Fit width')}>
             {Math.round(ZOOM_STEPS[zoomIndex] * 100)}%
           </button>
           <button type="button" onClick={() => setZoomIndex((z) => Math.min(ZOOM_STEPS.length - 1, z + 1))}
             disabled={zoomIndex === ZOOM_STEPS.length - 1}
-            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title="Zoom in"><Plus size={13} /></button>
-          <PageJump current={nav.current} total={deck.slides.length} label="Slide" onJump={nav.jumpTo} />
+            className="rounded-full p-1.5 hover:bg-white/15 disabled:opacity-30" title={tr('Zoom in')}><Plus size={13} /></button>
+          <PageJump current={nav.current} total={deck.slides.length} label={tr('Slide')} onJump={nav.jumpTo} />
         </div>
       )}
     </div>
@@ -110,7 +112,7 @@ function SpeakerNotes({ text }: { text: string }) {
   return (
     <div className="mt-2 text-xs text-white/70">
       <button type="button" onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 hover:text-white">
-        <ChevronDown size={12} className={open ? '' : '-rotate-90'} /> Speaker notes
+        <ChevronDown size={12} className={open ? '' : '-rotate-90'} /> {tr('Speaker notes')}
       </button>
       {open && <p className="mt-1.5 rounded-md bg-white/5 px-3 py-2 leading-relaxed whitespace-pre-wrap select-text">{text}</p>}
     </div>
@@ -172,7 +174,7 @@ function ShapeView({ shape: s }: { shape: ShapeModel }) {
   if (s.label) {
     return (
       <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px dashed rgba(120,120,120,0.6)', background: 'rgba(120,120,120,0.08)', color: 'rgba(90,90,90,0.9)', fontSize: 20 }}>
-        {s.label} · open in PowerPoint to see it
+        {tr('{label} · open in PowerPoint to see it', { label: s.label })}
       </div>
     );
   }

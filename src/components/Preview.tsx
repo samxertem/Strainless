@@ -1,7 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { extensionOf, type PreviewFile } from '../lib/files';
+import { isMobile } from '../lib/platform';
 import { AnnotatedViewer } from './annotate/AnnotatedViewer';
+import { t } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 // Viewers are large; each loads the first time it's needed, not at app start.
 const PdfViewer = lazy(() => import('./PdfViewer').then((m) => ({ default: m.PdfViewer })));
@@ -26,15 +29,15 @@ export function previewKind(file: { name: string; mime?: string | null }): Previ
 }
 
 const SEGMENT_LABEL: Record<Exclude<PreviewKind, 'image'>, string> = {
-  pdf: 'Page',
-  docx: 'Page',
-  slides: 'Slide',
-  sheet: 'Sheet',
+  pdf: t('Page'),
+  docx: t('Page'),
+  slides: t('Slide'),
+  sheet: t('Sheet'),
 };
 
 const OLD_FORMAT_HINT: Record<string, string> = {
-  doc: 'This is an old-style Word file (.doc), which can’t be previewed here. Saved as .docx, it opens right here.',
-  ppt: 'This is an old-style PowerPoint file (.ppt), which can’t be previewed here. Saved as .pptx, it opens right here.',
+  doc: t('This is an old-style Word file (.doc), which can’t be previewed here. Saved as .docx, it opens right here.'),
+  ppt: t('This is an old-style PowerPoint file (.ppt), which can’t be previewed here. Saved as .pptx, it opens right here.'),
 };
 
 interface Props {
@@ -64,7 +67,12 @@ export function Preview({ files, index, onIndexChange, onClose, initialAnnotatio
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]');
       if (e.key === 'Escape' && typing?.matches('[data-page-jump]')) (typing as HTMLElement).blur();
-      else if (e.key === 'Escape') onClose();
+      else if (e.key === 'Escape') {
+        // With the pen out, Escape (or Back on a phone) puts it away first.
+        const putAway = document.querySelector<HTMLElement>('[data-put-away] button');
+        if (putAway) putAway.click();
+        else onClose();
+      }
       else if (!typing && e.key === 'ArrowLeft' && files.length > 1) go(-1);
       else if (!typing && e.key === 'ArrowRight' && files.length > 1) go(1);
       else return;
@@ -75,8 +83,8 @@ export function Preview({ files, index, onIndexChange, onClose, initialAnnotatio
     return () => window.removeEventListener('keydown', onKey, true);
   }, [go, onClose, files.length]);
 
-  const openExternally = () => file.openExternally().catch((e) => setError(String(e)));
-  const loading = <p className="mt-20 text-center text-sm text-white/70">Loading…</p>;
+  const openExternally = () => file.openExternally().catch((e) => setError(errorText(e)));
+  const loading = <p className="mt-20 text-center text-sm text-white/70">{t('Loading…')}</p>;
 
   let viewer: ReactNode;
   switch (kind) {
@@ -98,10 +106,10 @@ export function Preview({ files, index, onIndexChange, onClose, initialAnnotatio
     default:
       viewer = (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white/80">
-          <p className="max-w-md text-sm">{OLD_FORMAT_HINT[extensionOf(file.name)] ?? 'No preview for this file type.'}</p>
+          <p className="max-w-md text-sm">{OLD_FORMAT_HINT[extensionOf(file.name)] ?? t('No preview for this file type.')}</p>
           <button type="button" onClick={openExternally}
             className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-2 text-sm hover:bg-white/25">
-            <ExternalLink size={14} /> Open with default app
+            <ExternalLink size={14} /> {t('Open with default app')}
           </button>
         </div>
       );
@@ -109,25 +117,25 @@ export function Preview({ files, index, onIndexChange, onClose, initialAnnotatio
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-black/85 backdrop-blur-sm">
-      <div className="flex items-center gap-3 px-4 py-2.5 text-white select-none">
+      <div className="flex items-center gap-3 px-4 py-2.5 text-white select-none max-md:gap-1">
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{file.name}</div>
           <div className="text-xs text-white/60">
-            {files.length > 1 && <>{index + 1} of {files.length} · ← → to switch · </>}
-            {kind && kind !== 'image' && 'Select text to highlight, star or copy it'}
+            {files.length > 1 && <>{t('{i} of {n}', { i: index + 1, n: files.length })}{!isMobile && ` · ${t('← → to switch')}`}{kind && kind !== 'image' && ' · '}</>}
+            {kind && kind !== 'image' && t('Select text to highlight, star or copy it')}
           </div>
         </div>
         {files.length > 1 && (
           <>
-            <IconButton title="Previous (←)" onClick={() => go(-1)}><ChevronLeft size={17} /></IconButton>
-            <IconButton title="Next (→)" onClick={() => go(1)}><ChevronRight size={17} /></IconButton>
+            <IconButton title={t('Previous (←)')} onClick={() => go(-1)}><ChevronLeft size={17} /></IconButton>
+            <IconButton title={t('Next (→)')} onClick={() => go(1)}><ChevronRight size={17} /></IconButton>
           </>
         )}
         <button type="button" onClick={openExternally}
           className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs hover:bg-white/15">
-          <ExternalLink size={14} /> Open in app
+          <ExternalLink size={14} /> <span className="max-md:sr-only">{t('Open in app')}</span>
         </button>
-        <IconButton title="Close (Esc)" onClick={onClose}><X size={17} /></IconButton>
+        <IconButton title={t('Close (Esc)')} onClick={onClose}><X size={17} /></IconButton>
       </div>
 
       <div className="min-h-0 flex-1">
@@ -164,11 +172,11 @@ function ImageViewer({ file }: { file: PreviewFile }) {
     };
   }, [file]);
 
-  if (failed) return <p className="mt-20 text-center text-sm text-white/70">Couldn't load this image.</p>;
+  if (failed) return <p className="mt-20 text-center text-sm text-white/70">{t("Couldn't load this image.")}</p>;
   if (!url) return null;
   return (
     // margin:auto inside a scrolling flex box centres small images without clipping large ones.
-    <div className="flex h-full overflow-auto p-6">
+    <div className="flex h-full overflow-auto p-6 max-md:p-2">
       <img
         src={url}
         alt={file.name}

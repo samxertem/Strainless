@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { ask, open } from '@tauri-apps/plugin-dialog';
-import { ArrowDown, ArrowUp, Check, ChevronRight, Paperclip, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronRight, FileSearch, Paperclip, Plus, Trash2 } from 'lucide-react';
 import type { Course, CourseFile, CourseTopic, TopicStatus } from '../../lib/types';
 import * as courses from '../../lib/courses';
 import { courseFilePreview } from '../../lib/files';
-import { useDebouncedSave } from '../../lib/hooks';
+import { useDebouncedSave, useDraft } from '../../lib/hooks';
+import { t as tr, tn } from '../../lib/i18n';
+import { isMobile } from '../../lib/platform';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { FileIcon } from '../FileIcon';
 import { Preview } from '../Preview';
 import { courseNoteImages } from './noteImages';
+import { errorText } from '../../lib/errors';
 
 interface Props {
   course: Course;
+  onReadSyllabus: () => void;
   refreshKey: number;
   /** "course:<id>:<topic id>" while files are dragged over a topic. */
   dropKey: string | null;
@@ -20,9 +24,9 @@ interface Props {
 }
 
 export const NEXT_STATUS: Record<TopicStatus, TopicStatus> = { todo: 'studying', studying: 'done', done: 'todo' };
-const STATUS_TITLE: Record<TopicStatus, string> = { todo: 'Not started', studying: 'Studying', done: 'Done' };
+const STATUS_TITLE: Record<TopicStatus, string> = { todo: tr('Not started'), studying: tr('Studying'), done: tr('Done') };
 
-export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: Props) {
+export function TopicsTab({ course, onReadSyllabus, refreshKey, dropKey, onChanged, onError }: Props) {
   const [topics, setTopics] = useState<CourseTopic[] | null>(null);
   const [files, setFiles] = useState<CourseFile[]>([]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -35,7 +39,7 @@ export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: P
       setTopics(t);
       setFiles(f);
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
   }, [course.id, onError]);
 
@@ -47,7 +51,7 @@ export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: P
     try {
       await op();
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
     await load();
     onChanged();
@@ -92,8 +96,8 @@ export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: P
       {topics.length > 0 && (
         <div className="mb-6">
           <div className="mb-1.5 flex items-baseline justify-between text-sm">
-            <span className="text-ink">{done} of {topics.length} topics done</span>
-            {studying > 0 && <span className="text-xs text-muted">{studying} in progress</span>}
+            <span className="text-ink">{tr('{done} of {n} topics done', { done, n: topics.length })}</span>
+            {studying > 0 && <span className="text-xs text-muted">{tr('{studying} in progress', { studying })}</span>}
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-surface-2">
             <div className="flex h-full">
@@ -123,14 +127,14 @@ export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: P
             })}
             onStatus={() => void act(() => courses.updateTopic(t.id, { status: NEXT_STATUS[t.status] }))}
             onRename={(title) => void act(() => courses.updateTopic(t.id, { title }))}
-            onNotes={(notes_md) => courses.updateTopic(t.id, { notes_md }).catch((e) => onError(String(e)))}
+            onNotes={(notes_md) => courses.updateTopic(t.id, { notes_md }).catch((e) => onError(errorText(e)))}
             onMove={(delta) => move(i, delta)}
             onDelete={async () => {
-              const ok = await ask(`Delete the topic “${t.title}”? Its files stay in the library.`, { title: 'Delete topic', kind: 'warning' });
+              const ok = await ask(tr('Delete the topic “{title}”? Its files stay in the library.', { title: t.title }), { title: tr('Delete topic'), kind: 'warning' });
               if (ok) void act(() => courses.deleteTopic(t.id));
             }}
             onAddFiles={async () => {
-              const picked = await open({ multiple: true, title: `Add files to “${t.title}”` });
+              const picked = await open({ multiple: true, title: tr('Add files to {name}', { name: t.title }) });
               if (picked) void act(() => courses.addCourseFiles(course.id, Array.isArray(picked) ? picked : [picked], t.id));
             }}
             onOpenFile={(index) => setPreview({ files: filesByTopic.get(t.id) ?? [], index })}
@@ -139,15 +143,21 @@ export function TopicsTab({ course, refreshKey, dropKey, onChanged, onError }: P
         <div className="flex items-start gap-3 px-4 py-3">
           <Plus size={16} className="mt-1 shrink-0 text-muted" />
           <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onDraftKey} rows={1}
-            placeholder={topics.length ? 'Add a topic… (paste several lines to add many)' : 'Add your topics: one per line. Paste the syllabus here and press Enter.'}
+            placeholder={topics.length ? tr('Add a topic… (paste several lines to add many)') : tr('Add your topics: one per line. Paste the syllabus here and press Enter.')}
             className="field-sizing-content min-w-0 flex-1 resize-none bg-transparent py-0.5 text-sm text-ink outline-none placeholder:text-muted/70" />
           {draft.trim() && (
             <button type="button" onClick={add} className="shrink-0 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-surface">
-              Add {draft.split('\n').filter((l) => l.trim()).length > 1 ? `${draft.split('\n').filter((l) => l.trim()).length} topics` : ''}
+              {tn(draft.split('\n').filter((l) => l.trim()).length, 'Add', 'Add {n} topics')}
             </button>
           )}
         </div>
       </div>
+
+      {topics.length === 0 && (
+        <button type="button" onClick={onReadSyllabus} className="mt-4 inline-flex items-center gap-1.5 text-sm text-accent hover:underline">
+          <FileSearch size={14} /> {tr('Read them from the syllabus…')}
+        </button>
+      )}
 
       {preview && (
         <Preview files={previewFiles} index={preview.index} onIndexChange={(index) => setPreview({ ...preview, index })}
@@ -177,8 +187,8 @@ interface RowProps {
 
 function TopicRow(p: RowProps) {
   const { topic: t } = p;
-  const [title, setTitle] = useState(t.title);
-  const [notes, setNotes] = useState(t.notes_md);
+  const [title, setTitle] = useDraft(t.title);
+  const [notes, setNotes] = useDraft(t.notes_md);
   const { queue } = useDebouncedSave<{ notes: string }>((patch) => p.onNotes(patch.notes), 500);
   const iconButton = 'rounded p-1 text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-25';
 
@@ -198,31 +208,31 @@ function TopicRow(p: RowProps) {
         {p.files.length > 0 && (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted"><Paperclip size={12} />{p.files.length}</span>
         )}
-        {t.notes_md.trim() && !p.expanded && <span className="shrink-0 text-xs text-muted">notes</span>}
-        <div className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100">
-          <button type="button" className={iconButton} disabled={!p.canMoveUp} onClick={() => p.onMove(-1)} title="Move up"><ArrowUp size={13} /></button>
-          <button type="button" className={iconButton} disabled={!p.canMoveDown} onClick={() => p.onMove(1)} title="Move down"><ArrowDown size={13} /></button>
-          <button type="button" className={`${iconButton} hover:text-danger`} onClick={p.onDelete} title="Delete topic"><Trash2 size={13} /></button>
+        {t.notes_md.trim() && !p.expanded && <span className="shrink-0 text-xs text-muted">{tr('notes')}</span>}
+        <div className={`flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 ${p.expanded ? '' : 'max-md:hidden'}`}>
+          <button type="button" className={iconButton} disabled={!p.canMoveUp} onClick={() => p.onMove(-1)} title={tr('Move up')}><ArrowUp size={13} /></button>
+          <button type="button" className={iconButton} disabled={!p.canMoveDown} onClick={() => p.onMove(1)} title={tr('Move down')}><ArrowDown size={13} /></button>
+          <button type="button" className={`${iconButton} hover:text-danger`} onClick={p.onDelete} title={tr('Delete topic')}><Trash2 size={13} /></button>
         </div>
-        <button type="button" onClick={p.onToggle} title={p.expanded ? 'Collapse' : 'Notes and files'}
+        <button type="button" onClick={p.onToggle} title={p.expanded ? tr('Collapse') : tr('Notes and files')}
           className="shrink-0 rounded p-1 text-muted hover:bg-surface-2 hover:text-ink">
           <ChevronRight size={15} className={`transition-transform ${p.expanded ? 'rotate-90' : ''}`} />
         </button>
       </div>
 
       {p.expanded && (
-        <div className="space-y-4 border-t border-line bg-canvas/50 px-4 py-4 pl-12">
-          <MarkdownEditor label="Notes" value={notes} minHeight={120} images={courseNoteImages(p.course.id)}
-            placeholder="What to remember about this topic. Formulas, `code`, ```code blocks```, screenshots…"
+        <div className="space-y-4 border-t border-line bg-canvas/50 px-4 py-4 pl-12 max-md:pl-4">
+          <MarkdownEditor label={tr('Notes')} value={notes} minHeight={120} images={courseNoteImages(p.course.id)}
+            placeholder={tr('What to remember about this topic. Formulas, `code`, ```code blocks```, screenshots…')}
             onChange={(v) => {
               setNotes(v);
               queue({ notes: v });
             }} />
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium tracking-wide text-muted uppercase">Files</span>
+              <span className="text-[11px] font-medium tracking-wide text-muted uppercase">{tr('Files')}</span>
               <button type="button" onClick={p.onAddFiles} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
-                <Paperclip size={12} /> Add files
+                <Paperclip size={12} /> {tr('Add files')}
               </button>
             </div>
             {p.files.length ? (
@@ -236,7 +246,7 @@ function TopicRow(p: RowProps) {
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted">Drop slides or PDFs on this topic, or use Add files.</p>
+              <p className="text-xs text-muted">{isMobile ? tr('No files for this topic yet.') : tr('Drop slides or PDFs on this topic, or use Add files.')}</p>
             )}
           </div>
         </div>
@@ -247,7 +257,7 @@ function TopicRow(p: RowProps) {
 
 export function StatusButton({ status, color, onClick }: { status: TopicStatus; color: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} title={`${STATUS_TITLE[status]} (click to change)`}
+    <button type="button" onClick={onClick} title={tr('{status} (click to change)', { status: STATUS_TITLE[status] })}
       className="flex size-[20px] shrink-0 items-center justify-center rounded-full border-2 transition-colors"
       style={{
         borderColor: status === 'todo' ? 'color-mix(in srgb, var(--muted) 50%, transparent)' : color,

@@ -1,8 +1,9 @@
 import type { Item } from '../lib/types';
 import { Section } from './Section';
 import { ItemRow, type RowContext } from './ItemRow';
+import { t, locale } from '../lib/i18n';
 
-const monthLabel = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
+const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' });
 
 /** Everything finished, newest first, grouped by the month it was completed. */
 export function CompletedView({ items, ctx }: { items: Item[]; ctx: RowContext }) {
@@ -11,7 +12,7 @@ export function CompletedView({ items, ctx }: { items: Item[]; ctx: RowContext }
     .sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at));
 
   if (done.length === 0) {
-    return <p className="px-1 text-sm text-muted">Nothing completed yet. Ticking things off will fill this page up.</p>;
+    return <p className="px-1 text-sm text-muted">{t('Nothing completed yet. Ticking things off will fill this page up.')}</p>;
   }
 
   const groups = new Map<string, Item[]>();

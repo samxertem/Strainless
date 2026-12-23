@@ -13,15 +13,18 @@ export async function getDocument(id: number): Promise<DocumentFile | null> {
   return (await (await db()).select<DocumentFile[]>('SELECT * FROM documents WHERE id = $1', [id]))[0] ?? null;
 }
 
-export async function addDocuments(sourcePaths: string[], folderId: number | null = null): Promise<void> {
+export async function addDocuments(sourcePaths: string[], folderId: number | null = null): Promise<number[]> {
   const d = await db();
+  const ids: number[] = [];
   for (const sourcePath of sourcePaths) {
     const f = await importFile('documents', DOCUMENTS_OWNER, sourcePath);
-    await d.execute(
+    const r = await d.execute(
       'INSERT INTO documents (folder_id, original_name, stored_name, mime, size) VALUES ($1, $2, $3, $4, $5)',
       [folderId, f.original_name, f.stored_name, guessMime(f.original_name), f.size],
     );
+    ids.push(r.lastInsertId as number);
   }
+  return ids;
 }
 
 export async function deleteDocument(doc: DocumentFile): Promise<void> {

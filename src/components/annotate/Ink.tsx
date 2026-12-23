@@ -4,6 +4,8 @@ import {
 } from 'react';
 import { Eraser, Highlighter, PenLine, Undo2, X } from 'lucide-react';
 import { addStroke, deleteStroke, listStrokes, type InkStroke, type InkTool, type NewStroke } from '../../lib/ink';
+import { t as tr } from '../../lib/i18n';
+import { errorText } from '../../lib/errors';
 
 // Freehand pen, highlighter and eraser on PDF pages and slides. Each viewer puts an
 // <InkLayer> inside every page; strokes are stored in units of the page width, so
@@ -47,7 +49,7 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
   const [canUndo, setCanUndo] = useState(false);
 
   useEffect(() => {
-    listStrokes(fileRef).then(setStrokes, (e) => onError(String(e)));
+    listStrokes(fileRef).then(setStrokes, (e) => onError(errorText(e)));
   }, [fileRef, onError]);
 
   const record = (a: Action) => {
@@ -63,7 +65,7 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
           setStrokes((list) => [...list, { ...stroke, id }]);
           record({ kind: 'add', id });
         },
-        (e) => onError(String(e)),
+        (e) => onError(errorText(e)),
       );
     },
     [fileRef, onError],
@@ -73,7 +75,7 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
     (stroke: InkStroke) => {
       setStrokes((list) => list.filter((s) => s.id !== stroke.id));
       record({ kind: 'erase', stroke });
-      deleteStroke(stroke.id).catch((e) => onError(String(e)));
+      deleteStroke(stroke.id).catch((e) => onError(errorText(e)));
     },
     [onError],
   );
@@ -84,10 +86,10 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
     if (!last) return;
     if (last.kind === 'add') {
       setStrokes((list) => list.filter((s) => s.id !== last.id));
-      deleteStroke(last.id).catch((e) => onError(String(e)));
+      deleteStroke(last.id).catch((e) => onError(errorText(e)));
     } else {
       const { id: _old, ...again } = last.stroke;
-      addStroke(again).then((id) => setStrokes((list) => [...list, { ...again, id }]), (e) => onError(String(e)));
+      addStroke(again).then((id) => setStrokes((list) => [...list, { ...again, id }]), (e) => onError(errorText(e)));
     }
   }, [onError]);
 
@@ -124,19 +126,19 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
   );
 
   const toolbar = tool && (
-    <div data-anno-ui className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/75 px-2 py-1.5 text-white shadow-lg">
-      <ToolButton active={tool === 'pen'} title="Pen" onClick={() => setTool('pen')}><PenLine size={15} /></ToolButton>
-      <ToolButton active={tool === 'highlighter'} title="Highlighter" onClick={() => setTool('highlighter')}><Highlighter size={15} /></ToolButton>
-      <ToolButton active={tool === 'eraser'} title="Eraser: drag over a line to remove it" onClick={() => setTool('eraser')}><Eraser size={15} /></ToolButton>
+    <div data-anno-ui className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/75 px-2 py-1.5 text-white shadow-lg max-md:top-auto max-md:bottom-18 max-md:w-max max-md:max-w-[calc(100%-0.5rem)] max-md:flex-wrap max-md:justify-center max-md:gap-0.5 max-md:rounded-3xl">
+      <ToolButton active={tool === 'pen'} title={tr('Pen')} onClick={() => setTool('pen')}><PenLine size={15} /></ToolButton>
+      <ToolButton active={tool === 'highlighter'} title={tr('Highlighter')} onClick={() => setTool('highlighter')}><Highlighter size={15} /></ToolButton>
+      <ToolButton active={tool === 'eraser'} title={tr('Eraser: drag over a line to remove it')} onClick={() => setTool('eraser')}><Eraser size={15} /></ToolButton>
       {tool !== 'eraser' && (
         <>
-          <span className="mx-1 h-5 w-px bg-white/20" />
+          <span className="mx-1 h-5 w-px bg-white/20 max-md:hidden" />
           {(drawTool === 'pen' ? PEN_COLORS : HIGHLIGHTER_COLORS).map((c) => (
-            <button key={c} type="button" title="Colour" onClick={() => setColors((cs) => ({ ...cs, [drawTool]: c }))}
+            <button key={c} type="button" title={tr('Colour')} onClick={() => setColors((cs) => ({ ...cs, [drawTool]: c }))}
               className={`size-5 rounded-full ring-offset-2 ring-offset-black/80 ${colors[drawTool] === c ? 'ring-2 ring-white' : 'hover:ring-2 hover:ring-white/50'}`}
               style={{ background: c }} />
           ))}
-          <span className="mx-1 h-5 w-px bg-white/20" />
+          <span className="mx-1 h-5 w-px bg-white/20 max-md:hidden" />
           {SIZES[drawTool].map((w, i) => (
             <button key={w} type="button" title={['Thin', 'Medium', 'Thick'][i]} onClick={() => setSizes((ss) => ({ ...ss, [drawTool]: i }))}
               className={`flex size-6 items-center justify-center rounded-full ${sizes[drawTool] === i ? 'bg-white/25' : 'hover:bg-white/10'}`}>
@@ -145,9 +147,11 @@ export function useInkController({ fileRef, onError }: Omit<ProviderProps, 'chil
           ))}
         </>
       )}
-      <span className="mx-1 h-5 w-px bg-white/20" />
-      <ToolButton title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2 size={15} /></ToolButton>
-      <ToolButton title="Put the pen away" onClick={() => setTool(null)}><X size={15} /></ToolButton>
+      <span className="mx-1 h-5 w-px bg-white/20 max-md:hidden" />
+      <ToolButton title={tr('Undo (Ctrl+Z)')} disabled={!canUndo} onClick={undo}><Undo2 size={15} /></ToolButton>
+      <span data-put-away className="contents">
+        <ToolButton title={tr('Put the pen away')} onClick={() => setTool(null)}><X size={15} /></ToolButton>
+      </span>
     </div>
   );
 

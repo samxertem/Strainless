@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { t } from '../lib/i18n';
 
 /**
  * Tracks which page or slide is in view in a scrolling viewer, and jumps to one.
@@ -51,6 +52,9 @@ export function useSegmentNav(scroller: RefObject<HTMLDivElement | null>, count:
   return { current, jumpTo };
 }
 
+/** Space left and right of a page together; a phone has none to spare. */
+export const pageMargin = () => (window.innerWidth < 768 ? 12 : 48);
+
 interface Props {
   current: number; // 0-based
   total: number;
@@ -68,12 +72,12 @@ export function PageJump({ current, total, label, onJump }: Props) {
   };
 
   return (
-    <label className="flex items-center gap-1.5 border-l border-white/20 pr-2 pl-3 text-white/70" title={`Type a ${label.toLowerCase()} number and press Enter`}>
+    <label className="flex items-center gap-1.5 whitespace-nowrap border-l border-white/20 pr-2 pl-3 text-white/70" title={t('Type a number and press Enter')}>
       {label}
       <input
         data-page-jump
         inputMode="numeric"
-        aria-label={`Go to ${label.toLowerCase()}`}
+        aria-label={t('Go to number')}
         value={draft ?? String(current + 1)}
         onFocus={(e) => {
           setDraft(String(current + 1));
@@ -90,7 +94,7 @@ export function PageJump({ current, total, label, onJump }: Props) {
         onBlur={() => setDraft(null)}
         className="w-11 rounded-md bg-white/10 px-1 py-0.5 text-center text-white tabular-nums outline-none focus:bg-white/25"
       />
-      of {total}
+      {t('of {total}', { total })}
     </label>
   );
 }

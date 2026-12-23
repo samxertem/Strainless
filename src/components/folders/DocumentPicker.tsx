@@ -5,6 +5,7 @@ import { listDocuments } from '../../lib/documents';
 import { folderPath, listFolders } from '../../lib/folders';
 import { Button, Modal } from '../ui';
 import { FileIcon } from '../FileIcon';
+import { t } from '../../lib/i18n';
 
 /** Pick documents (CV, transcript…) to copy into a task. */
 export function DocumentPicker({ onPick, onClose }: { onPick: (docs: DocumentFile[]) => void; onClose: () => void }) {
@@ -38,26 +39,26 @@ export function DocumentPicker({ onPick, onClose }: { onPick: (docs: DocumentFil
   });
 
   return (
-    <Modal title="Attach from Documents" onClose={onClose} width="w-[520px]"
+    <Modal title={t('Attach from Documents')} onClose={onClose} width="w-[520px]"
       footer={
         <div className="flex items-center justify-between">
-          <span className="text-xs text-muted">A copy is attached; the original stays in Documents.</span>
+          <span className="text-xs text-muted">{t('A copy is attached; the original stays in Documents.')}</span>
           <Button variant="primary" disabled={picked.size === 0}
             onClick={() => onPick((docs ?? []).filter((d) => picked.has(d.id)))}>
-            Attach {picked.size > 0 ? picked.size : ''}
+            {picked.size > 0 ? t('Attach {n}', { n: picked.size }) : t('Attach')}
           </Button>
         </div>
       }>
       <div className="border-b border-line px-5 py-2.5">
         <div className="flex items-center gap-2">
           <Search size={14} className="text-muted" />
-          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a document…"
+          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Find a document…')}
             className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted/70" />
         </div>
       </div>
       {docs !== null && rows.length === 0 && (
         <p className="px-5 py-10 text-center text-sm text-muted">
-          {docs.length === 0 ? 'No documents yet. Add your CV, transcripts and such on the Documents page.' : 'Nothing matches.'}
+          {docs.length === 0 ? t('No documents yet. Add your CV, transcripts and such on the Documents page.') : t('Nothing matches.')}
         </p>
       )}
       <ul className="py-1">

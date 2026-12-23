@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { read, utils, type WorkBook } from 'xlsx';
 import { useAnnotationHost } from './annotate/AnnotatedViewer';
+import { t } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 interface Props {
   load: () => Promise<ArrayBuffer>;
@@ -30,10 +32,10 @@ export function SheetViewer({ load, fileKey }: Props) {
         try {
           setBook(read(new Uint8Array(data), { type: 'array', cellDates: true }));
         } catch (e) {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(errorText(e));
         }
       },
-      (e) => !cancelled && setError(String(e)),
+      (e) => !cancelled && setError(errorText(e)),
     );
     return () => {
       cancelled = true;
@@ -81,8 +83,8 @@ export function SheetViewer({ load, fileKey }: Props) {
     return { rows, cols, widths, spans, covered, truncated: rowLimit < allRows, startCol: range.s.c, startRow: range.s.r };
   }, [book, active]);
 
-  if (error) return <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">Couldn't open this spreadsheet: {error}</p>;
-  if (!book || !grid) return <p className="mt-20 text-center text-sm text-white/70">Opening spreadsheet…</p>;
+  if (error) return <p className="mx-auto mt-20 max-w-md text-center text-sm text-white/80">{t("Couldn't open this spreadsheet: {error}", { error })}</p>;
+  if (!book || !grid) return <p className="mt-20 text-center text-sm text-white/70">{t('Opening spreadsheet…')}</p>;
 
   const hidden = (i: number) => (book.Workbook?.Sheets?.[i]?.Hidden ?? 0) > 0;
 
@@ -125,9 +127,9 @@ export function SheetViewer({ load, fileKey }: Props) {
             ))}
           </tbody>
         </table>
-        {grid.rows.length === 0 && <p className="p-6 text-sm text-neutral-500">This sheet is empty.</p>}
+        {grid.rows.length === 0 && <p className="p-6 text-sm text-neutral-500">{t('This sheet is empty.')}</p>}
         {grid.truncated && (
-          <p className="p-3 text-xs text-neutral-500">Showing the first {grid.rows.length.toLocaleString()} rows. Open in Excel for the rest.</p>
+          <p className="p-3 text-xs text-neutral-500">{t('Showing the first {toLocaleString} rows. Open in Excel for the rest.', { toLocaleString: grid.rows.length.toLocaleString() })}</p>
         )}
       </div>
       <div className="flex shrink-0 gap-1 overflow-x-auto border-t border-white/10 bg-neutral-900 px-2 py-1.5">

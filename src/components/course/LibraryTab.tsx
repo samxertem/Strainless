@@ -6,11 +6,14 @@ import * as courses from '../../lib/courses';
 import * as folderDb from '../../lib/folders';
 import { courseExport } from '../../lib/exporting';
 import { attachmentPreview, courseFilePreview, fileType, type FileType, type PreviewFile } from '../../lib/files';
+import { isMobile } from '../../lib/platform';
 import { TYPE_LABEL } from '../FileIcon';
 import { Preview } from '../Preview';
 import { formatBytes } from '../Attachments';
 import { Breadcrumb, FileCard, FolderGrid, FolderSelect, ToolbarButton, folderCounts } from '../folders/FolderParts';
 import { exportWithNotice, importWithNotice, pickPaths } from '../folders/transfer';
+import { t as tr, locale } from '../../lib/i18n';
+import { errorText } from '../../lib/errors';
 
 interface Props {
   course: Course;
@@ -24,7 +27,7 @@ type Entry =
   | { kind: 'course'; file: CourseFile; preview: PreviewFile }
   | { kind: 'task'; file: CourseTaskFile; preview: PreviewFile };
 
-const added = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+const added = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
 
 export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: Props) {
   const place = useMemo(() => ({ kind: 'course' as const, id: course.id }), [course.id]);
@@ -51,7 +54,7 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
       // The open folder was deleted: go back to the top.
       setFolderId((id) => (id !== null && !fo.some((x) => x.id === id) ? null : id));
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
   }, [course.id, course.name, place, onError]);
 
@@ -63,19 +66,19 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
     try {
       await op();
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
     await load();
     onChanged();
   };
 
   const add = async (what: 'files' | 'folder') => {
-    const paths = await pickPaths(what, what === 'files' ? `Add files to ${course.name}` : `Add folders to ${course.name}`);
+    const paths = await pickPaths(what, what === 'files' ? tr('Add files to {name}', { name: course.name }) : tr('Add folders to {name}', { name: course.name }));
     if (paths.length) void act(() => importWithNotice(place, paths, { folderId }));
   };
-  const newFolder = () => void act(async () => setEditingId(await folderDb.createFolder(place, folderId, 'New folder')));
+  const newFolder = () => void act(async () => setEditingId(await folderDb.createFolder(place, folderId, tr('New folder'))));
   const exportFolder = (f: Folder | null) =>
-    exportWithNotice(f ? f.name : course.name, () => courseExport(course, f?.id ?? null)).catch((e) => onError(String(e)));
+    exportWithNotice(f ? f.name : course.name, () => courseExport(course, f?.id ?? null)).catch((e) => onError(errorText(e)));
 
   const knownFolders = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
   const folderOf = useCallback((f: CourseFile) => (f.folder_id !== null && knownFolders.has(f.folder_id) ? f.folder_id : null), [knownFolders]);
@@ -99,9 +102,9 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
       if (list.length) sections.push({ title: t.title, entries: list });
     }
     const unsorted = shown.filter((e) => e.kind === 'course' && (e.file.topic_id === null || !topics.some((t) => t.id === e.file.topic_id)));
-    if (unsorted.length) sections.push({ title: topics.length ? 'Not in a topic' : 'Files', entries: unsorted });
+    if (unsorted.length) sections.push({ title: topics.length ? tr('Not in a topic') : tr('Files'), entries: unsorted });
     const fromTasks = shown.filter((e) => e.kind === 'task');
-    if (fromTasks.length) sections.push({ title: 'From tasks', entries: fromTasks });
+    if (fromTasks.length) sections.push({ title: tr('From tasks'), entries: fromTasks });
     return { sections, entries: sections.flatMap((s) => s.entries), typesPresent };
   }, [files, taskFiles, topics, query, type, searching, folderId, folderOf]);
 
@@ -122,19 +125,21 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
         <div className="rounded-2xl border-2 border-dashed border-line px-6 py-12 text-center text-muted">
           <button type="button" onClick={() => void add('files')} className="mx-auto flex flex-col items-center gap-2 hover:text-ink">
             <Upload size={26} strokeWidth={1.5} />
-            <span className="text-sm font-medium">Drop slides, PDFs, notes, photos, code or whole folders here</span>
-            <span className="text-xs">or click to choose files. Everything for {course.name} in one place.</span>
+            <span className="text-sm font-medium">{isMobile ? tr('Add slides, PDFs, notes, photos or code') : tr('Drop slides, PDFs, notes, photos, code or whole folders here')}</span>
+            <span className="text-xs">{!isMobile && `${tr('or click to choose files.')} `}{tr('Everything for {course} in one place.', { course: course.name })}</span>
           </button>
-          <button type="button" onClick={() => void add('folder')} className="mt-3 text-xs text-accent hover:underline">
-            Add a whole folder (like your Week 1, Week 2… downloads)
-          </button>
+          {!isMobile && (
+            <button type="button" onClick={() => void add('folder')} className="mt-3 text-xs text-accent hover:underline">
+              {tr('Add a whole folder (like your Week 1, Week 2… downloads)')}
+            </button>
+          )}
         </div>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <div className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-3 py-1.5">
               <Search size={14} className="text-muted" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a file in any folder…"
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('Find a file in any folder…')}
                 className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-muted/70" />
             </div>
             {typesPresent.length > 1 && (
@@ -142,19 +147,19 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
                 {(['all', ...typesPresent] as const).map((t) => (
                   <button key={t} type="button" onClick={() => setType(t)}
                     className={`rounded-md px-2.5 py-1 text-xs ${type === t ? 'bg-surface font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}>
-                    {t === 'all' ? 'All' : TYPE_LABEL[t]}
+                    {t === 'all' ? tr('All') : TYPE_LABEL[t]}
                   </button>
                 ))}
               </div>
             )}
-            <ToolbarButton title="New folder" onClick={newFolder}><FolderPlus size={15} /></ToolbarButton>
-            <ToolbarButton title="Add a folder from your computer" onClick={() => void add('folder')}><FolderUp size={15} /></ToolbarButton>
-            <ToolbarButton title={`Export ${course.name} as a folder (library, notes, topics, task files)`} onClick={() => void exportFolder(null)}>
+            <ToolbarButton title={tr('New folder')} onClick={newFolder}><FolderPlus size={15} /></ToolbarButton>
+            {!isMobile && <ToolbarButton title={tr('Add a folder from your computer')} onClick={() => void add('folder')}><FolderUp size={15} /></ToolbarButton>}
+            <ToolbarButton title={tr('Export {name} as a folder (library, notes, topics, task files)', { name: course.name })} onClick={() => void exportFolder(null)}>
               <Download size={15} />
             </ToolbarButton>
             <button type="button" onClick={() => void add('files')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-surface hover:opacity-90">
-              <Upload size={14} /> Add files
+              <Upload size={14} /> {tr('Add files')}
             </button>
           </div>
 
@@ -171,7 +176,7 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
 
           {sections.length === 0 && (searching || subfolderCount === 0) && (
             <p className="py-8 text-center text-sm text-muted">
-              {searching ? 'No files match.' : 'This folder is empty. Drop files here, or use Add files.'}
+              {searching ? tr('No files match.') : isMobile ? tr('This folder is empty.') : tr('This folder is empty. Drop files here, or use Add files.')}
             </p>
           )}
           {sections.map((section) => (
@@ -194,12 +199,12 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
                       onOpen={() => setPreviewAt(entries.indexOf(entry))}
                       actions={<>
                         {entry.kind === 'course' && topics.length > 0 && (
-                          <label title="Move to topic" className="relative rounded p-1 text-muted hover:text-ink">
+                          <label title={tr('Move to topic')} className="relative rounded p-1 text-muted hover:text-ink">
                             <Tag size={13} />
                             <select value={entry.file.topic_id ?? ''}
                               onChange={(e) => void act(() => courses.moveCourseFile(entry.file.id, e.target.value ? Number(e.target.value) : null))}
                               className="absolute inset-0 cursor-pointer opacity-0">
-                              <option value="">Not in a topic</option>
+                              <option value="">{tr('Not in a topic')}</option>
                               {topics.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
                             </select>
                           </label>
@@ -208,12 +213,12 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
                           <FolderSelect folders={folders} value={folderOf(entry.file)} rootLabel="Library (top level)"
                             onChange={(id) => void act(() => folderDb.setFileFolder(place, entry.file.id, id))} />
                         )}
-                        <button type="button" title="Open with default app" onClick={() => entry.preview.openExternally().catch((e) => onError(String(e)))}
+                        <button type="button" title={tr('Open with default app')} onClick={() => entry.preview.openExternally().catch((e) => onError(errorText(e)))}
                           className="rounded p-1 text-muted hover:text-ink"><ExternalLink size={13} /></button>
                         {entry.kind === 'course' && (
-                          <button type="button" title="Delete" className="rounded p-1 text-muted hover:text-danger"
+                          <button type="button" title={tr('Delete')} className="rounded p-1 text-muted hover:text-danger"
                             onClick={async () => {
-                              const ok = await ask(`Delete “${name}” from ${course.name}? Its highlights go too.`, { title: 'Delete file', kind: 'warning' });
+                              const ok = await ask(tr('Delete “{name}” from {name2}? Its highlights go too.', { name, name2: course.name }), { title: tr('Delete file'), kind: 'warning' });
                               if (ok) void act(() => courses.deleteCourseFile(entry.file as CourseFile));
                             }}><Trash2 size={13} /></button>
                         )}
@@ -224,7 +229,7 @@ export function LibraryTab({ course, refreshKey, dropKey, onChanged, onError }: 
               </div>
             </section>
           ))}
-          <p className="text-center text-xs text-muted">Tip: drag files or whole folders from Explorer or Finder onto this page, or onto a folder.</p>
+          <p className={`text-center text-xs text-muted ${isMobile ? 'hidden' : ''}`}>{tr('Tip: drag files or whole folders from Explorer or Finder onto this page, or onto a folder.')}</p>
         </>
       )}
 

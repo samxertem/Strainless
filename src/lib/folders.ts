@@ -7,6 +7,8 @@ import { addCourseFiles, deleteCourseFile, listCourses, listTopics } from './cou
 import { addDocuments, deleteDocument } from './documents';
 import { scanPaths } from './files';
 import type { Attachment, CourseFile, DocumentFile } from './types';
+import { t, t as tr, tn } from './i18n';
+import { errorText } from './errors';
 
 const FILE_TABLE = { documents: 'documents', course: 'course_files', item: 'attachments' } as const;
 
@@ -35,7 +37,7 @@ const sameName = (a: string, b: string) => collator.compare(a.trim(), b.trim()) 
 /** Creates a folder; a name already used next to it gets " (2)", like Explorer. Returns the id. */
 export async function createFolder(place: FolderPlace, parentId: number | null, name: string): Promise<number> {
   const siblings = (await listFolders(place)).filter((f) => f.parent_id === parentId);
-  const base = name.trim() || 'New folder';
+  const base = name.trim() || tr('New folder');
   let unique = base;
   for (let n = 2; siblings.some((f) => sameName(f.name, unique)); n++) unique = `${base} (${n})`;
   const r = await (await db()).execute(
@@ -52,7 +54,7 @@ export async function renameFolder(id: number, name: string): Promise<void> {
 
 /** Moves a folder under another one (null = top level). A folder can't go inside itself. */
 export async function moveFolder(folders: Folder[], id: number, parentId: number | null): Promise<void> {
-  if (parentId !== null && subtreeIds(folders, id).has(parentId)) throw new Error('A folder can’t be moved inside itself.');
+  if (parentId !== null && subtreeIds(folders, id).has(parentId)) throw new Error(tr('A folder can’t be moved inside itself.'));
   await (await db()).execute('UPDATE folders SET parent_id = $1 WHERE id = $2', [parentId, id]);
 }
 
@@ -236,7 +238,7 @@ export async function importPaths(
       seen.add(fileKey);
       result.added++;
     } catch (e) {
-      result.failed.push(`${file.name}: ${e}`);
+      result.failed.push(`${file.name}: ${errorText(e)}`);
     }
   }
   return result;
@@ -244,9 +246,9 @@ export async function importPaths(
 
 /** "Added 12 files in 3 folders · 4 were already here", for a notice after adding. */
 export function describeImport(r: ImportResult): string {
-  const files = `${r.added} file${r.added === 1 ? '' : 's'}`;
-  const parts = [r.folders > 0 ? `Added ${files} in ${r.folders} new folder${r.folders === 1 ? '' : 's'}` : `Added ${files}`];
-  if (r.skipped > 0) parts.push(`${r.skipped} ${r.skipped === 1 ? 'was' : 'were'} already here`);
-  if (r.failed.length > 0) parts.push(`${r.failed.length} couldn’t be copied (${r.failed.slice(0, 2).join('; ')})`);
+  const files = tn(r.added, '1 file', '{n} files');
+  const parts = [r.folders > 0 ? tn(r.folders, 'Added {files} in 1 new folder', 'Added {files} in {n} new folders', { files }) : tr('Added {files}', { files })];
+  if (r.skipped > 0) parts.push(tn(r.skipped, '1 was already here', '{n} were already here'));
+  if (r.failed.length > 0) parts.push(t('{n} couldn’t be copied ({list})', { n: r.failed.length, list: r.failed.slice(0, 2).join('; ') }));
   return parts.join(' · ');
 }
