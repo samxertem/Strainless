@@ -9,6 +9,8 @@ import { indexProgress, searchFileText, type FileTextHit } from '../lib/fileText
 import { formatDue } from '../lib/dates';
 import { CategoryChip, Marked, StatusPill } from './ui';
 import { FileIcon } from './FileIcon';
+import { t, locale } from '../lib/i18n';
+import { errorText } from '../lib/errors';
 
 interface Props {
   items: Item[];
@@ -30,9 +32,9 @@ type Result =
   | { type: 'text'; hit: FileTextHit }
   | { type: 'journal'; hit: JournalHit };
 
-const COURSE_KIND_LABEL: Record<CourseHit['kind'], string> = { file: 'Library', topic: 'Topic', note: 'Note', quote: 'Quote' };
+const COURSE_KIND_LABEL: Record<CourseHit['kind'], string> = { file: t('Library'), topic: t('Topic'), note: t('Note'), quote: t('Quote') };
 
-const journalDate = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const journalDate = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
 /** Wraps the first case-insensitive occurrence of `query` in highlight marks. */
 function markSubstring(text: string, query: string): string {
@@ -84,7 +86,7 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
           setDocHits(docs);
           setError(null);
         },
-        (e) => id === requestId.current && setError(String(e)),
+        (e) => id === requestId.current && setError(errorText(e)),
       );
     }, 120);
     return () => window.clearTimeout(timer);
@@ -133,20 +135,20 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-6 pt-[12vh]" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-6 pt-[12vh] max-md:px-3 max-md:pt-3" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()}
         className="flex max-h-[70vh] w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-2xl">
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
           <Search size={17} className="shrink-0 text-muted" />
           <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks, courses, files, notes and your journal…"
+            placeholder={t('Search tasks, courses, files, notes and your journal…')}
             className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-muted/70" />
-          <kbd className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted">Esc</kbd>
+          <kbd className="rounded border border-line px-1.5 py-0.5 text-[10px] text-muted max-md:hidden">Esc</kbd>
         </div>
 
         <div ref={list} className="min-h-0 overflow-y-auto p-1.5">
           {!query.trim() && results.length > 0 && (
-            <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">Recently edited</div>
+            <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">{t('Recently edited')}</div>
           )}
           {results.map((result, index) => {
             if (result.type === 'course') {
@@ -155,13 +157,13 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
               return (
                 <div key={`c-${h.kind}-${h.target_id}`}>
                   {index === firstOf('course') && (
-                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">Courses</div>
+                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">{t('Courses')}</div>
                   )}
                   <button type="button" data-index={index} onMouseMove={() => setActive(index)} onClick={() => pick(result)}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${index === active ? 'bg-accent-soft' : ''}`}>
                     {h.kind === 'file' ? <FileIcon name={h.label} size={14} tinted className="shrink-0" /> : <Icon size={14} className="shrink-0 text-muted" />}
                     <Marked text={markSubstring(h.label, query)} className="min-w-0 flex-1 truncate text-sm text-ink" />
-                    <span className="shrink-0 text-xs text-muted">{h.course_name} · {COURSE_KIND_LABEL[h.kind]}</span>
+                    <span className="shrink-0 text-xs text-muted max-md:max-w-28 max-md:truncate">{h.course_name} · {COURSE_KIND_LABEL[h.kind]}</span>
                   </button>
                 </div>
               );
@@ -171,13 +173,13 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
               return (
                 <div key={`d-${d.id}`}>
                   {index === firstOf('document') && (
-                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">Documents</div>
+                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">{t('Documents')}</div>
                   )}
                   <button type="button" data-index={index} onMouseMove={() => setActive(index)} onClick={() => pick(result)}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${index === active ? 'bg-accent-soft' : ''}`}>
                     <FileIcon name={d.original_name} size={14} tinted className="shrink-0" />
                     <Marked text={markSubstring(d.original_name, query)} className="min-w-0 flex-1 truncate text-sm text-ink" />
-                    <span className="shrink-0 text-xs text-muted">Documents</span>
+                    <span className="shrink-0 text-xs text-muted">{t('Documents')}</span>
                   </button>
                 </div>
               );
@@ -187,7 +189,7 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
               return (
                 <div key={`t-${h.file.ref}-${h.location}`}>
                   {index === firstOf('text') && (
-                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">Inside your files</div>
+                    <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">{t('Inside your files')}</div>
                   )}
                   <button type="button" data-index={index} onMouseMove={() => setActive(index)} onClick={() => pick(result)}
                     className={`flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left ${index === active ? 'bg-accent-soft' : ''}`}>
@@ -195,7 +197,7 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
                       <FileIcon name={h.file.name} size={14} tinted className="shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-sm text-ink">{h.file.name}</span>
                       <span className="shrink-0 text-xs text-muted">
-                        {h.courseName && <>{h.courseName} · </>}{h.segmentLabel} {h.location + 1}
+                        {[h.courseName, h.segmentLabel ? `${t(h.segmentLabel)} ${h.location + 1}` : t('Photo')].filter(Boolean).join(' · ')}
                       </span>
                     </div>
                     <Marked text={h.snippet} className="line-clamp-2 pl-[22px] text-xs text-muted" />
@@ -207,7 +209,7 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
               const first = index === firstOf('journal');
               return (
                 <div key={`j-${result.hit.day}`}>
-                  {first && <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">Journal</div>}
+                  {first && <div className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">{t('Journal')}</div>}
                   <button type="button" data-index={index} onMouseMove={() => setActive(index)} onClick={() => pick(result)}
                     className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${index === active ? 'bg-accent-soft' : ''}`}>
                     <NotebookPen size={14} className="shrink-0 text-muted" />
@@ -247,16 +249,16 @@ export function SearchPalette({ items, categoriesById, now, onPick, onPickJourna
             );
           })}
           {query.trim() && results.length === 0 && !error && (
-            <p className="px-3 py-8 text-center text-sm text-muted">No matches for “{query.trim()}”.</p>
+            <p className="px-3 py-8 text-center text-sm text-muted">{t('No matches for “{trim}”.', { trim: query.trim() })}</p>
           )}
           {error && <p className="px-3 py-4 text-xs text-danger">{error}</p>}
         </div>
 
         <div className="flex gap-4 border-t border-line px-4 py-2 text-[11px] text-muted">
-          <span>↑↓ to move</span><span>Enter to open</span>
+          <span className="max-md:hidden">{t('↑↓ to move')}</span><span className="max-md:hidden">{t('Enter to open')}</span>
           {indexing
-            ? <span className="ml-auto">Reading your files for search… {indexing.done} of {indexing.total}</span>
-            : <span>Typing “cap” also finds “ÇAP”</span>}
+            ? <span className="ml-auto">{t(indexing.pictures ? 'Reading photos and scans… {done} of {total}' : 'Reading your files for search… {done} of {total}', { done: indexing.done, total: indexing.total })}</span>
+            : <span>{t('Typing “cafe” also finds “café”')}</span>}
         </div>
       </div>
     </div>

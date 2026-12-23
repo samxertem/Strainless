@@ -1,19 +1,34 @@
 // Search inside files. Each PDF page and PowerPoint slide is read once, in the
 // background, into the file_text full-text index; search then finds the exact page.
+// Photos and scanned pages follow after that, slowly (see fileScan.ts).
 
 import { db, toFtsQuery } from './db';
-import { DOCUMENTS_OWNER, extensionOf, previewOfKind, readFile, type FileArea, type FileKind, type PreviewFile } from './files';
+import type { ScanFile } from './fileScan';
+import { DOCUMENTS_OWNER, extensionOf, fileType, previewOfKind, readFile, type FileArea, type FileKind, type PreviewFile } from './files';
 
-const INDEXED_EXTENSIONS = ['pdf', 'pptx'];
+const INDEXED_EXTENSIONS = ['pdf', 'pptx', 'docx'];
 /** Pages per INSERT: few enough to stay well under SQLite's parameter limit. */
 const ROWS_PER_INSERT = 50;
 
 // Every file that still exists, as a file_ref, for clean-up.
 const EXISTING_REFS = `SELECT 'course_file:' || id FROM course_files UNION ALL SELECT 'attachment:' || id FROM attachments
   UNION ALL SELECT 'document:' || id FROM documents`;
-const indexedName = (column: string) => INDEXED_EXTENSIONS.map((e) => `lower(${column}) LIKE '%.${e}'`).join(' OR ');
+/** Pictures the web view can open. */
+const PHOTO_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+const named = (extensions: string[]) => extensions.map((e) => `lower(original_name) LIKE '%.${e}'`).join(' OR ');
 
-interface PendingFile {
+/** Every file whose name matches, wherever it is kept. */
+const FILES = (extensions: string[]) => `
+       SELECT 'course_file:' || id AS ref, 'courses' AS area, course_id AS owner_id, stored_name, original_name, size
+         FROM course_files WHERE hidden = 0 AND (${named(extensions)})
+       UNION ALL
+       SELECT 'attachment:' || id, 'attachments', item_id, stored_name, original_name, size
+         FROM attachments WHERE ${named(extensions)}
+       UNION ALL
+       SELECT 'document:' || id, 'documents', ${DOCUMENTS_OWNER}, stored_name, original_name, size
+         FROM documents WHERE ${named(extensions)}`;
+
+export interface PendingFile {
   ref: string;
   area: FileArea;
   owner_id: number;
@@ -24,6 +39,7 @@ interface PendingFile {
 async function extractText(name: string, data: ArrayBuffer): Promise<string[]> {
   // Loaded on first use: the PDF and PowerPoint readers are large.
   if (extensionOf(name) === 'pdf') return (await import('./pdfjs')).readPdfText(data);
+  if (extensionOf(name) === 'docx') return (await import('./documentText')).readDocxText(data);
   return (await import('./pptx')).readPptxText(data);
 }
 
@@ -57,20 +73,11 @@ async function indexPass(): Promise<void> {
   const d = await db();
   // Text of deleted files goes too, so search never offers a file that's gone.
   await d.execute(`DELETE FROM file_text WHERE file_ref NOT IN (${EXISTING_REFS})`);
-  await d.execute(`DELETE FROM file_text_status WHERE file_ref NOT IN (${EXISTING_REFS})`);
+  await d.execute(`DELETE FROM file_text_status WHERE replace(file_ref, 'scan:', '') NOT IN (${EXISTING_REFS})`);
 
   // Smallest first, so most slides become searchable quickly and a big textbook comes last.
   const pending = await d.select<PendingFile[]>(
-    `SELECT ref, area, owner_id, stored_name, original_name FROM (
-       SELECT 'course_file:' || id AS ref, 'courses' AS area, course_id AS owner_id, stored_name, original_name, size
-         FROM course_files WHERE hidden = 0 AND (${indexedName('original_name')})
-       UNION ALL
-       SELECT 'attachment:' || id, 'attachments', item_id, stored_name, original_name, size
-         FROM attachments WHERE ${indexedName('original_name')}
-       UNION ALL
-       SELECT 'document:' || id, 'documents', ${DOCUMENTS_OWNER}, stored_name, original_name, size
-         FROM documents WHERE ${indexedName('original_name')}
-     ) WHERE ref NOT IN (SELECT file_ref FROM file_text_status)
+    `SELECT ref, area, owner_id, stored_name, original_name FROM (${FILES(INDEXED_EXTENSIONS)}) WHERE ref NOT IN (SELECT file_ref FROM file_text_status)
      ORDER BY size`,
   );
   for (const [i, f] of pending.entries()) {
@@ -80,11 +87,34 @@ async function indexPass(): Promise<void> {
   }
 }
 
+/** Photos first, then scanned pages, shortest files first. Gives way when new files arrive. */
+async function scanPass(): Promise<void> {
+  const files = await (await db()).select<ScanFile[]>(
+    `SELECT f.*, NULL AS pages, 0 AS next FROM (${FILES(PHOTO_EXTENSIONS)}) f
+      WHERE NOT EXISTS (SELECT 1 FROM file_text_status s WHERE s.file_ref = 'scan:' || f.ref)
+     UNION ALL
+     SELECT f.*, t.pages, COALESCE(s.pages, 0) FROM (${FILES(['pdf'])}) f
+       JOIN file_text_status t ON t.file_ref = f.ref AND t.pages > 0
+       LEFT JOIN file_text_status s ON s.file_ref = 'scan:' || f.ref
+      WHERE COALESCE(s.pages, 0) >= 0
+     ORDER BY pages, size`,
+  );
+  if (!files.length) return;
+  const { scanFile } = await import('./fileScan');
+  for (const [i, f] of files.entries()) {
+    if (again) return;
+    setProgress({ done: i, total: files.length, pictures: true });
+    if (!(await scanFile(f, () => again))) return;
+  }
+}
+
 // ---------- background runner, with progress for the search box ----------
 
 export interface IndexProgress {
   done: number;
   total: number;
+  /** Photos and scans, which take their time. */
+  pictures?: boolean;
 }
 
 let progress: IndexProgress | null = null;
@@ -118,6 +148,7 @@ export function indexNewFiles(): void {
       do {
         again = false;
         await indexPass();
+        if (!again) await scanPass();
       } while (again);
     } catch (e) {
       console.warn('search indexing stopped', e);
@@ -151,7 +182,7 @@ export interface FileTextHit {
   location: number;
   snippet: string;
   courseName: string | null;
-  segmentLabel: 'Page' | 'Slide';
+  segmentLabel: 'Page' | 'Slide' | null;
 }
 
 const MAX_HITS = 15;
@@ -159,7 +190,9 @@ const MAX_HITS_PER_FILE = 3;
 
 /** Pages and slides containing every word of the query, best matches first. */
 export async function searchFileText(query: string): Promise<FileTextHit[]> {
-  const fts = toFtsQuery(query);
+  // OCR and capital letters mix up ı and i ("SINAV"), so both spellings are tried.
+  const spellings = [query, query.replace(/ı/g, 'i'), query.replace(/i/g, 'ı')].map(toFtsQuery).filter(Boolean);
+  const fts = [...new Set(spellings)].map((s) => `(${s})`).join(' OR ');
   if (!fts) return [];
   const d = await db();
   const rows = await d.select<TextRow[]>(
@@ -213,7 +246,7 @@ export async function searchFileText(query: string): Promise<FileTextHit[]> {
       location: r.location,
       snippet: r.snippet,
       courseName: f.course_name,
-      segmentLabel: extensionOf(f.original_name) === 'pdf' ? 'Page' : 'Slide',
+      segmentLabel: fileType(f.original_name) === 'image' ? null : extensionOf(f.original_name) === 'pdf' ? 'Page' : 'Slide',
     });
     if (hits.length >= MAX_HITS) break;
   }
