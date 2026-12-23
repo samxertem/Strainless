@@ -1,5 +1,5 @@
 # Builds installers for macOS (universal: Apple Silicon + Intel) and Windows.
-# Run it from the Actions tab ("Run workflow"), or push a tag like v0.2.0 to
+# Run it from the Actions tab ("Run workflow"), or push a tag like v1.0.0 to
 # also attach the installers to a draft GitHub release.
 name: Build installers
 
