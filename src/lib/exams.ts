@@ -46,8 +46,11 @@ export function upcomingExams(items: Item[], categoriesById: Map<number, Categor
   return exams.sort((a, b) => a.due.getTime() - b.due.getTime());
 }
 
-/** 3 for "Week 3 · Torsion", null for topics not named after a week. */
-export const weekOf = (title: string): number | null => Number(/^week\s+(\d+)/i.exec(title)?.[1]) || null;
+/** 3 for "Week 3 · Torsion" and "3. Hafta: Burulma", null for topics not named after a week. */
+export function weekOf(title: string): number | null {
+  const m = /^\s*(?:week|hafta)\s*[-:]?\s*(\d{1,2})\b/i.exec(title) ?? /^\s*(\d{1,2})\s*\.?\s*(?:week|hafta)\b/i.exec(title);
+  return m ? Number(m[1]) || null : null;
+}
 
 /**
  * The topics an exam probably covers, when none were chosen by hand.

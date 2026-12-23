@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronRight, ListChecks, Star } from 'lucide-react';
-import type { Category, Course, CourseFile, CourseTopic, Item, StarredQuote } from '../lib/types';
+import { ChevronRight, GalleryVerticalEnd, ListChecks, ScanText, Star } from 'lucide-react';
+import type { Category, Course, CourseFile, CourseTopic, Flashcard, Item, StarredQuote } from '../lib/types';
 import * as coursesDb from '../lib/courses';
 import { listStarred } from '../lib/annotations';
-import { courseFilePreview, previewOfKind, type PreviewFile } from '../lib/files';
-import { formatDue } from '../lib/dates';
+import { courseFilePreview, type PreviewFile } from '../lib/files';
+import { formatDue, toDateInput } from '../lib/dates';
 import { listExamTopics, setExamTopics, studyPlan, suggestedScope, upcomingExams, type Exam, type StudyPlan } from '../lib/exams';
 import { NEXT_STATUS, StatusButton } from './course/TopicsTab';
 import { FileIcon } from './FileIcon';
 import { Preview } from './Preview';
+import { listFlashcards, newCard } from '../lib/flashcards';
+import { t as tr, tn } from '../lib/i18n';
+import { EmptyState } from './EmptyState';
+import { FlashcardSession, type StudyCard } from './FlashcardSession';
+import { Sloth } from './Sloth';
+import { starredPreview } from './StarredList';
 import { Button } from './ui';
+import { errorText } from '../lib/errors';
 
 interface Props {
   items: Item[];
@@ -17,6 +24,8 @@ interface Props {
   courses: Course[];
   now: Date;
   onOpenItem: (id: number) => void;
+  /** Exam dates from a photo or screenshot. */
+  onReadPhoto: () => void;
   onOpenCourse: (id: number) => void;
   onChanged: () => void;
   onError: (message: string) => void;
@@ -37,24 +46,23 @@ interface ExamCard {
   chosenByHand: boolean;
   plan: StudyPlan;
   starred: StarredQuote[];
+  /** Flashcards from those lines, and the ones to look at today. */
+  cards: StudyCard[];
+  cardsDue: StudyCard[];
 }
 
 type Open = { files: PreviewFile[]; index: number; annotationId?: number } | null;
 
-const daysText = (days: number) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
+const daysText = (days: number) => (days === 0 ? tr('today') : days === 1 ? tr('tomorrow') : tr('in {n} days', { n: days }));
 
-function starredPreview(q: StarredQuote): PreviewFile {
-  const id = Number(q.file_ref.split(':')[1]);
-  const file = { id, original_name: q.file_name, stored_name: q.stored_name, mime: q.mime };
-  return previewOfKind(q.file_kind, file, q.owner_id);
-}
-
-export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, onOpenCourse, onChanged, onError }: Props) {
+export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, onReadPhoto, onOpenCourse, onChanged, onError }: Props) {
   const exams = useMemo(() => upcomingExams(items, categoriesById, now), [items, categoriesById, now]);
   const coursesByName = useMemo(() => new Map(courses.map((c) => [c.name, c])), [courses]);
   const [data, setData] = useState<Map<number, CourseData> | null>(null);
   const [chosen, setChosen] = useState<Map<number, number[]>>(new Map());
   const [open, setOpen] = useState<Open>(null);
+  const [flashcards, setFlashcards] = useState<Map<number, Flashcard>>(new Map());
+  const [practice, setPractice] = useState<{ card: ExamCard; cards: StudyCard[] } | null>(null);
 
   const courseIds = useMemo(
     () => [...new Set(exams.map((e) => coursesByName.get(e.item.course ?? '')?.id).filter((id): id is number => id !== undefined))],
@@ -73,8 +81,9 @@ export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, 
       );
       setData(new Map(loaded));
       setChosen(await listExamTopics());
+      setFlashcards(new Map((await listFlashcards()).map((c) => [c.annotation_id, c])));
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
   }, [courseKey, onError]);
 
@@ -86,7 +95,7 @@ export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, 
     try {
       await op();
     } catch (e) {
-      onError(String(e));
+      onError(errorText(e));
     }
     await load();
     onChanged();
@@ -109,9 +118,12 @@ export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, 
         const topic = topicOfFile.get(Number(q.file_ref.split(':')[1]));
         return topic == null || scopeIds.has(topic);
       });
-      return { exam, course, data: d, scope, chosenByHand: !!picked, plan: studyPlan(scope, exam.due, now), starred };
+      const cards = starred.map((quote) => ({ quote, card: flashcards.get(quote.id) ?? newCard(quote.id) })).filter((c) => !c.card.skipped);
+      const today = toDateInput(now);
+      const cardsDue = cards.filter((c) => !c.card.due_day || c.card.due_day <= today);
+      return { exam, course, data: d, scope, cards, cardsDue, chosenByHand: !!picked, plan: studyPlan(scope, exam.due, now), starred };
     });
-  }, [data, exams, coursesByName, chosen, now]);
+  }, [data, exams, coursesByName, chosen, now, flashcards]);
 
   const cycleStatus = (t: CourseTopic) => void act(() => coursesDb.updateTopic(t.id, { status: NEXT_STATUS[t.status] }));
   const openFiles = (files: CourseFile[], index: number) => setOpen({ files: files.map(courseFilePreview), index });
@@ -119,15 +131,25 @@ export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, 
   const next = exams[0];
 
   return (
-    <div className="mx-auto max-w-3xl px-8 py-8">
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Exam prep</h1>
+    <div className="mx-auto max-w-3xl px-8 py-8 max-md:px-4 max-md:py-5">
+      <header className="relative mb-6">
+        {/* Sits on the first card. */}
+        {next && <Sloth pose="read" size={84} className="absolute right-4 -bottom-[30px] max-md:hidden" />}
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">{tr('Exam prep')}</h1>
         <p className="mt-0.5 text-sm text-muted">
           {next
-            ? `${exams.length} exam${exams.length === 1 ? '' : 's'} coming up · next: ${next.item.title}, ${formatDue(next.item, now)}`
-            : 'No exams coming up. Add one as a task in Midterms, Finals or Quizzes and it shows here.'}
+            ? tn(exams.length, '1 exam coming up · next: {title}, {when}', '{n} exams coming up · next: {title}, {when}', { title: next.item.title, when: formatDue(next.item, now) })
+            : tr('No exams coming up.')}
         </p>
+        {next && (
+          <button type="button" onClick={onReadPhoto} className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink">
+            <ScanText size={13} /> {tr('Exam dates from a photo')}
+          </button>
+        )}
       </header>
+      {!next && <EmptyState pose="nap" text={tr('Add an exam as a task in Midterms, Finals or Quizzes and it shows here.')}>
+        <Button onClick={onReadPhoto}><ScanText size={14} /> {tr('Exam dates from a photo')}</Button>
+      </EmptyState>}
 
       <div className="space-y-4">
         {cards.map((card, i) => (
@@ -137,9 +159,16 @@ export function ExamPrepView({ items, categoriesById, courses, now, onOpenItem, 
             onCycle={cycleStatus}
             onOpenFiles={openFiles}
             onOpenQuote={(q) => setOpen({ files: [starredPreview(q)], index: 0, annotationId: q.id })}
+            onPractise={() => setPractice({ card, cards: card.cardsDue.length ? card.cardsDue : card.cards })}
             onSaveScope={(ids) => void act(() => setExamTopics(card.exam.item.id, ids))} />
         ))}
       </div>
+
+      {practice && (
+        <FlashcardSession key={practice.card.exam.item.id} title={practice.card.exam.item.title} cards={practice.cards} examDay={practice.card.exam.due} now={now}
+          onOpenQuote={(q) => setOpen({ files: [starredPreview(q)], index: 0, annotationId: q.id })}
+          onClose={() => { setPractice(null); void load(); }} onError={onError} />
+      )}
 
       {open && (
         <Preview files={open.files} index={open.index} initialAnnotationId={open.annotationId}
@@ -162,10 +191,11 @@ interface CardProps {
   onCycle: (t: CourseTopic) => void;
   onOpenFiles: (files: CourseFile[], index: number) => void;
   onOpenQuote: (q: StarredQuote) => void;
+  onPractise: () => void;
   onSaveScope: (topicIds: number[] | null) => void;
 }
 
-function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycle, onOpenFiles, onOpenQuote, onSaveScope }: CardProps) {
+function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycle, onOpenFiles, onOpenQuote, onPractise, onSaveScope }: CardProps) {
   const { exam, course, data, scope, plan, starred } = card;
   const [section, setSection] = useState<'topics' | 'starred' | 'choose' | null>(defaultOpen ? 'topics' : null);
   const color = course?.color ?? 'var(--accent)';
@@ -180,11 +210,11 @@ function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycl
   }, [data?.files]);
 
   let advice: string;
-  if (!course) advice = 'Set a course on this exam to see its topics and slides here.';
-  else if (!data?.topics.length) advice = `${course.name} has no topics yet. Add the syllabus weeks in its Topics tab to get a plan.`;
-  else if (!plan.remaining.length) advice = 'All topics done. Go over your starred lines once more and you’re ready. ✓';
-  else if (plan.daysLeft <= 1) advice = `${plan.remaining.length} topic${plan.remaining.length === 1 ? '' : 's'} left. Skim them and your starred lines; sleep matters too.`;
-  else advice = `About ${plan.perDay} topic${plan.perDay === 1 ? '' : 's'} a day finishes everything the day before.`;
+  if (!course) advice = tr('Set a course on this exam to see its topics and slides here.');
+  else if (!data?.topics.length) advice = tr('{name} has no topics yet. Add the syllabus weeks in its Topics tab to get a plan.', { name: course.name });
+  else if (!plan.remaining.length) advice = tr('All topics done. Go over your starred lines once more and you’re ready. ✓');
+  else if (plan.daysLeft <= 1) advice = tn(plan.remaining.length, '1 topic left. Skim it and your starred lines; sleep matters too.', '{n} topics left. Skim them and your starred lines; sleep matters too.');
+  else advice = tn(plan.perDay, 'About 1 topic a day finishes everything the day before.', 'About {n} topics a day finishes everything the day before.');
 
   return (
     <article className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm" style={{ borderLeft: `4px solid ${color}` }}>
@@ -209,8 +239,8 @@ function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycl
         {scope.length > 0 && (
           <div className="mt-3">
             <div className="mb-1 flex items-baseline justify-between text-xs">
-              <span className="text-ink">{done} of {scope.length} topics done</span>
-              {studying > 0 && <span className="text-muted">{studying} in progress</span>}
+              <span className="text-ink">{tr('{done} of {n} topics done', { done, n: scope.length })}</span>
+              {studying > 0 && <span className="text-muted">{tr('{studying} in progress', { studying })}</span>}
             </div>
             <div className="flex h-1.5 overflow-hidden rounded-full bg-surface-2">
               <div className="h-full transition-all" style={{ width: `${(done / scope.length) * 100}%`, background: color }} />
@@ -224,13 +254,18 @@ function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycl
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Pill active={section === 'topics'} onClick={() => toggle('topics')}>
               <ChevronRight size={13} className={`transition-transform ${section === 'topics' ? 'rotate-90' : ''}`} />
-              Topics ({scope.length}){card.chosenByHand ? '' : ' · suggested'}
+              {card.chosenByHand ? tr('Topics ({n})', { n: scope.length }) : tr('Topics ({n}) · suggested', { n: scope.length })}
             </Pill>
             <Pill active={section === 'starred'} onClick={() => toggle('starred')}>
-              <Star size={12} /> Starred lines ({starred.length})
+              <Star size={12} /> {tr('Starred lines ({n})', { n: starred.length })}
             </Pill>
+            {card.cards.length > 0 && (
+              <Pill active={false} onClick={onPractise}>
+                <GalleryVerticalEnd size={12} /> {card.cardsDue.length ? tr('Practise ({n})', { n: card.cardsDue.length }) : tr('Practise again')}
+              </Pill>
+            )}
             <Pill active={section === 'choose'} onClick={() => setSection((cur) => (cur === 'choose' ? 'topics' : 'choose'))}>
-              <ListChecks size={13} /> Choose topics
+              <ListChecks size={13} /> {tr('Choose topics')}
             </Pill>
           </div>
         )}
@@ -263,7 +298,7 @@ function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycl
         <div className="space-y-2 border-t border-line px-5 py-3">
           {starred.length === 0 ? (
             <p className="py-2 text-xs text-muted">
-              Nothing starred for these topics yet. Open a slide or PDF, select a line worth remembering and press ★.
+              {tr('Nothing starred for these topics yet. Open a slide or PDF, select a line worth remembering and press ★.')}
             </p>
           ) : (
             starred.map((q) => (
@@ -272,7 +307,7 @@ function ExamCardView({ card, now, defaultOpen, onOpenItem, onOpenCourse, onCycl
                 <span className="block font-serif text-[14px] leading-relaxed text-ink italic">“{q.quote.replace(/\s+/g, ' ').trim()}”</span>
                 <span className="mt-1 flex items-center gap-1.5 text-[11px] text-muted">
                   <FileIcon name={q.file_name} size={11} tinted />
-                  <span className="truncate">{q.file_name} · {q.file_name.toLowerCase().endsWith('.pdf') ? 'page' : 'slide'} {q.location + 1}</span>
+                  <span className="truncate">{q.file_name} · {tr(q.file_name.toLowerCase().endsWith('.pdf') ? 'page {n}' : 'slide {n}', { n: q.location + 1 })}</span>
                 </span>
               </button>
             ))
@@ -305,7 +340,7 @@ function ScopePicker({ topics, selected, chosenByHand, onSave, onCancel }: {
   });
   return (
     <div className="border-t border-line px-5 py-3">
-      <p className="mb-2 text-xs text-muted">Tick what this exam covers.</p>
+      <p className="mb-2 text-xs text-muted">{tr('Tick what this exam covers.')}</p>
       <div className="max-h-72 space-y-0.5 overflow-y-auto">
         {topics.map((t) => (
           <label key={t.id} className="flex items-center gap-2.5 rounded-md px-1 py-1 text-[13px] text-ink hover:bg-surface-2">
@@ -315,9 +350,9 @@ function ScopePicker({ topics, selected, chosenByHand, onSave, onCancel }: {
         ))}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => onSave(topics.filter((t) => picked.has(t.id)).map((t) => t.id))}>Save</Button>
-        {chosenByHand && <Button onClick={() => onSave(null)}>Use the suggestion</Button>}
-        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" onClick={() => onSave(topics.filter((t) => picked.has(t.id)).map((t) => t.id))}>{tr('Save')}</Button>
+        {chosenByHand && <Button onClick={() => onSave(null)}>{tr('Use the suggestion')}</Button>}
+        <Button onClick={onCancel}>{tr('Cancel')}</Button>
       </div>
     </div>
   );
