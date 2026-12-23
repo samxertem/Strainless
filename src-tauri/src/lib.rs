@@ -1,5 +1,7 @@
 mod backup;
 mod files;
+#[cfg(desktop)]
+mod learn;
 mod phone;
 mod picked;
 mod seal;
@@ -97,6 +99,20 @@ pub fn run() {
             backup::prune_auto_backups,
             backup::set_backup_password,
             backup::backup_has_password,
+            #[cfg(desktop)]
+            learn::learn_open,
+            #[cfg(desktop)]
+            learn::learn_state,
+            #[cfg(desktop)]
+            learn::learn_hide,
+            #[cfg(desktop)]
+            learn::learn_close,
+            #[cfg(desktop)]
+            learn::learn_get,
+            #[cfg(desktop)]
+            learn::learn_switch,
+            #[cfg(desktop)]
+            learn::learn_download,
             sync::sync_status,
             sync::sync_start,
             sync::sync_invite,

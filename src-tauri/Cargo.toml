@@ -21,6 +21,7 @@ tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 argon2 = "0.5"
+base64 = "0.22"
 chacha20poly1305 = { version = "0.10", features = ["stream"] }
 getrandom = "0.3"
 if-addrs = "0.13"
