@@ -18,6 +18,8 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     (7, "exam topics", include_str!("../migrations/007_exam_topics.sql")),
     (8, "pen drawings", include_str!("../migrations/008_ink.sql")),
     (9, "folders and documents", include_str!("../migrations/009_folders.sql")),
+    (10, "general categories", include_str!("../migrations/010_general_categories.sql")),
+    (11, "attendance, academic calendar, grades, flashcards", include_str!("../migrations/011_student_life.sql")),
 ];
 
 /// Highest schema version this build understands; backups from newer builds are refused.

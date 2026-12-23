@@ -1,17 +1,19 @@
+import { t } from './i18n';
+
 export type Status = 'todo' | 'in_progress' | 'waiting' | 'done';
 export type Priority = 1 | 2 | 3;
 
 export const STATUS_LABELS: Record<Status, string> = {
-  todo: 'To do',
-  in_progress: 'In progress',
-  waiting: 'Waiting',
-  done: 'Done',
+  todo: t('To do'),
+  in_progress: t('In progress'),
+  waiting: t('Waiting'),
+  done: t('Done'),
 };
 
 export const PRIORITY_LABELS: Record<Priority, string> = {
-  1: 'Low',
-  2: 'Normal',
-  3: 'High',
+  1: t('Low'),
+  2: t('Normal'),
+  3: t('High'),
 };
 
 /** Swatches offered when picking a category colour. */
@@ -44,6 +46,8 @@ export interface Category {
   sort_order: number;
 }
 
+export type RepeatRule = 'daily' | 'weekdays' | 'weekly' | 'biweekly' | 'monthly';
+
 export interface Item {
   id: number;
   title: string;
@@ -58,11 +62,16 @@ export interface Item {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  repeat_rule: RepeatRule | null;
+  /** Last day of the series ('YYYY-MM-DD'), or null. */
+  repeat_until: string | null;
+  /** The copy that was created when this one was finished. */
+  repeat_next_id: number | null;
   attachment_count: number;
 }
 
 export type ItemPatch = Partial<
-  Pick<Item, 'title' | 'category_id' | 'course' | 'due_at' | 'all_day' | 'status' | 'priority' | 'notes_md'>
+  Pick<Item, 'title' | 'category_id' | 'course' | 'due_at' | 'all_day' | 'status' | 'priority' | 'notes_md' | 'repeat_rule' | 'repeat_until'>
 >;
 
 export interface NewItem {
@@ -82,6 +91,18 @@ export interface Settings {
   lastBackupAt: string | null;
   /** Folder for the weekly automatic backup; null = off. */
   autoBackupDir: string | null;
+  /** Ask "did you go?" when a class ends, for courses that count attendance. */
+  remindClasses: boolean;
+  /** Exam weeks, add/drop and withdrawal from the academic calendar. */
+  remindAcademic: boolean;
+  /** The sloth on empty pages. */
+  showSloth: boolean;
+  /** Letter grades of the user's university; null = the common Turkish scale. */
+  gradeScale: { letter: string; from: number }[] | null;
+  /** The first-run page was finished or skipped. */
+  welcomed: boolean;
+  /** Files on IEU Learn that were fetched or passed over; null = never used. */
+  learnSeen: string[] | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -90,6 +111,12 @@ export const DEFAULT_SETTINGS: Settings = {
   remindSameDay: true,
   lastBackupAt: null,
   autoBackupDir: null,
+  remindClasses: true,
+  remindAcademic: true,
+  showSloth: true,
+  gradeScale: null,
+  welcomed: false,
+  learnSeen: null,
 };
 
 /** Search fields contain MARK_START/MARK_END around matched words. */
@@ -137,11 +164,11 @@ export interface Course {
 export type SessionKind = 'lecture' | 'lab' | 'ps' | 'tutorial' | 'other';
 
 export const SESSION_KIND_LABELS: Record<SessionKind, string> = {
-  lecture: 'Lecture',
-  lab: 'Lab',
+  lecture: t('Lecture'),
+  lab: t('Lab'),
   ps: 'PS',
-  tutorial: 'Tutorial',
-  other: 'Other',
+  tutorial: t('Tutorial'),
+  other: t('Other'),
 };
 
 /** A weekly class meeting. weekday: 0 = Monday … 6 = Sunday; times are local 'HH:MM'. */
@@ -162,6 +189,89 @@ export interface ClassOccurrence {
   day: string; // 'YYYY-MM-DD'
   start: Date;
   end: Date;
+  /** Held instead of a class that fell on a day off, or arranged separately. */
+  makeup?: boolean;
+}
+
+export interface AcademicEvent {
+  id: number;
+  title: string;
+  kind: 'term_start' | 'term_end' | 'holiday' | 'makeup' | 'midterms' | 'finals' | 'add_drop' | 'withdrawal' | 'other';
+  /** 'YYYY-MM-DD', both inclusive. */
+  start_day: string;
+  end_day: string;
+  /** Holidays: classes stop at this time on the first day. Make-up days: only classes from then on. */
+  start_time: string | null;
+  /** Make-up days: the day whose timetable is held instead. */
+  replaces_day: string | null;
+  no_classes: number;
+}
+
+/** A class outside the weekly timetable, such as a make-up class. */
+export interface ExtraClass {
+  id: number;
+  course_id: number;
+  day: string;
+  start_time: string;
+  end_time: string;
+  kind: SessionKind;
+  location: string;
+}
+
+/** 'report' = missed with a medical report; whether that counts is up to the course's rule. */
+export type AttendanceStatus = 'went' | 'missed' | 'report' | 'cancelled';
+
+export interface AttendanceMark {
+  id: number;
+  course_id: number;
+  day: string;
+  start_time: string;
+  end_time: string;
+  kind: SessionKind;
+  status: AttendanceStatus;
+}
+
+export interface AttendanceRule {
+  course_id: number;
+  /** Share of class hours that must be attended. */
+  percent: number;
+  /** A separate share for labs; null = labs count together with the rest. */
+  lab_percent: number | null;
+  /** 1 = a medical report still counts as absent. */
+  reports_count: number;
+  /** Hours missed before the app was used. */
+  missed_before: number;
+}
+
+/** Everything about the semester besides courses and their timetable. */
+export interface SchoolData {
+  events: AcademicEvent[];
+  extras: ExtraClass[];
+  marks: AttendanceMark[];
+  rules: Map<number, AttendanceRule>;
+}
+
+export interface GradePart {
+  id: number;
+  course_id: number;
+  name: string;
+  /** Percent of the course grade. */
+  weight: number;
+  /** Out of 100; null until it is known. */
+  score: number | null;
+  sort_order: number;
+}
+
+export interface Flashcard {
+  annotation_id: number;
+  question: string | null;
+  /** JSON list of word numbers; null = chosen by the app. */
+  hidden_words: string | null;
+  skipped: number;
+  due_day: string | null;
+  interval_days: number;
+  ease: number;
+  reviews: number;
 }
 
 export type TopicStatus = 'todo' | 'studying' | 'done';
