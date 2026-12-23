@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/pdfjs/
+public/ocr/
 src-tauri/target/
 src-tauri/gen/schemas/
 *.log

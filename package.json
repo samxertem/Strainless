@@ -4,10 +4,11 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/copy-pdfjs-assets.mjs",
+    "predev": "node scripts/copy-assets.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/copy-pdfjs-assets.mjs",
+    "prebuild": "node scripts/copy-assets.mjs",
     "build": "tsc --noEmit && vite build",
+    "test": "vitest run --dir tests",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
     "@tauri-apps/plugin-notification": "^2.7.0",
     "@tauri-apps/plugin-opener": "^2.7.2",
     "@tauri-apps/plugin-sql": "^2.6.0",
+    "@tesseract.js-data/tur": "^1.0.0",
     "docx-preview": "^0.4.1",
     "dompurify": "^3.4.17",
     "highlight.js": "^11.12.0",
@@ -27,6 +29,8 @@
     "pdfjs-dist": "^6.4.299",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
@@ -37,6 +41,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "vitest": "^5.1.2"
   }
 }
